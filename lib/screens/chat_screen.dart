@@ -12,6 +12,8 @@ import 'package:provider/provider.dart' hide Provider;
 
 import '../models/conversation.dart';
 import '../models/character.dart';
+import '../models/view_prefs.dart';
+import '../widgets/telegram_wallpaper.dart';
 import '../models/chat_interface.dart';
 import '../models/message.dart';
 import '../models/message_image.dart';
@@ -38,6 +40,7 @@ import '../widgets/picture_viewer.dart';
 import '../widgets/smooth_image.dart';
 import '../widgets/startup_screen.dart';
 import 'characters_screen.dart';
+import 'character_sheet_screen.dart';
 import 'chat_export.dart';
 import 'chat_graph_screen.dart';
 import 'chat_memory_panel.dart';
@@ -64,6 +67,14 @@ const Key chatMenuButtonKey = ValueKey('chat-menu-button');
 /// key so a test can tell the two floating squares apart.
 const Key chatLooksButtonKey = ValueKey('chat-looks-button');
 const Key jumpToLatestKey = ValueKey('jump-to-latest');
+
+Color _chatSurface(ColorScheme scheme, AppSkin skin, Color fallback) {
+  if (skin == AppSkin.maichat) return fallback;
+  return Color.alphaBlend(
+    scheme.primary.withValues(alpha: skin == AppSkin.instagram ? .04 : .08),
+    scheme.surface,
+  );
+}
 
 /// A single conversation: the thread and a composer. The chat is deliberately
 /// chrome-light — instead of a full app bar it carries a single translucent,
@@ -232,6 +243,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// The message count last seen for [_lastConvId], to notice a turn arriving.
   int _lastMessageCount = 0;
+  // Only turns appended while viewing this thread animate. Index ownership
+  // survives immutable streaming replacements and list child eviction.
+  final _popTokens = <int, Object>{};
 
   /// The conversation the counters above belong to; a switch resets them.
   String? _lastConvId;
@@ -871,9 +885,17 @@ class _ChatScreenState extends State<ChatScreen> {
       // Another chat's bubbles are no use here, and their closures point at the
       // thread they were built for.
       _bubbles.clear();
+      _popTokens.clear();
       _scrollToEnd();
     } else if (count != _lastMessageCount) {
       final grew = count > _lastMessageCount;
+      if (grew) {
+        for (var i = _lastMessageCount; i < count; i++) {
+          _popTokens[i] = Object();
+        }
+      } else {
+        _popTokens.removeWhere((index, _) => index >= count);
+      }
       _lastMessageCount = count;
       if (grew) {
         if (_stick) {
@@ -919,16 +941,26 @@ class _ChatScreenState extends State<ChatScreen> {
     // A chat can carry chat-style settings of its own; otherwise the app-wide
     // ones apply.
     final ui = state.interfaceFor(conversation);
-    final bg = ui.backgroundColor != null ? Color(ui.backgroundColor!) : null;
+    final skin = state.viewPrefs.skin;
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final bg = ui.backgroundColor != null
+        ? Color(ui.backgroundColor!)
+        : switch (skin) {
+            AppSkin.maichat => null,
+            AppSkin.whatsapp =>
+              dark ? const Color(0xff0b1014) : const Color(0xfff6f1eb),
+            AppSkin.telegram =>
+              dark ? const Color(0xff0e1621) : const Color(0xffd6e6d1),
+            AppSkin.instagram => dark ? Colors.black : Colors.white,
+          };
     // The background picture is ranked the same way everywhere: the chat's own,
     // then the character's (read through `characterFor` so a per-chat override
     // of the card is what shows here too), then the interface's. A character
     // background wears the interface's opacity — it is a look-level picture,
     // and the chat's opacity slider stays meaningful only for the chat's own.
-    final characterBackground = state
-        .characterFor(conversation, conversation.characterId)
-        ?.backgroundImage
-        .trim() ?? '';
+    final contact = state.characterFor(conversation, conversation.characterId);
+    final characterBackground = contact?.backgroundImage.trim() ?? '';
     // The expressive composer floats over the thread; the legacy send bar keeps
     // its slot in the column below it. Only the floating one needs its resting
     // height measured, and only it reserves room at the thread's bottom.
@@ -947,24 +979,158 @@ class _ChatScreenState extends State<ChatScreen> {
           editingIndex: _editingIndex,
           onLift: _scheduleEditorReveal,
           child: _chatBody(state, conversation, ui, topInset, floatingComposer),
+        ),
+        if (skin != AppSkin.maichat)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: Material(
+              color: skin == AppSkin.telegram
+                  ? Colors.transparent
+                  : skin == AppSkin.instagram
+                  ? bg == Colors.black
+                        ? Colors.black
+                        : scheme.surface
+                  : dark
+                  ? const Color(0xff161c20)
+                  : Colors.white,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  4,
+                  topInset,
+                  ui.looksButtonEnabled ? 112 : 60,
+                  0,
+                ),
+                child: SizedBox(
+                  height: 56,
+                  child: LayoutBuilder(
+                    builder: (_, bounds) {
+                      final room =
+                          bounds.maxWidth - 48 - 120; // Back and contact.
+                      return Row(
+                        children: [
+                          IconButton(
+                            style: skin == AppSkin.telegram
+                                ? IconButton.styleFrom(
+                                    backgroundColor: scheme.surface,
+                                  )
+                                : null,
+                            onPressed: hosted
+                                ? _togglePane
+                                : () => Navigator.maybePop(context),
+                            icon: Icon(
+                              skin == AppSkin.instagram
+                                  ? Icons.arrow_back_ios_new
+                                  : Icons.arrow_back,
+                            ),
+                          ),
+                          Expanded(
+                            child: InkWell(
+                              key: const Key('chat-header-contact'),
+                              onTap:
+                                  hosted ||
+                                      conversation.isGroup ||
+                                      contact == null
+                                  ? null
+                                  : () => Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => CharacterSheetScreen(
+                                          characterId: contact.id,
+                                        ),
+                                      ),
+                                    ),
+                              child: Container(
+                                height: 48,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                ),
+                                decoration: skin == AppSkin.telegram
+                                    ? BoxDecoration(
+                                        color: dark
+                                            ? const Color(0xff25303c)
+                                            : Colors.white,
+                                        borderRadius: BorderRadius.circular(28),
+                                      )
+                                    : null,
+                                child: Row(
+                                  children: [
+                                    if (conversation.isGroup)
+                                      const Padding(
+                                        padding: EdgeInsets.only(right: 8),
+                                        child: CircleAvatar(
+                                          radius: 19,
+                                          child: Icon(Icons.groups),
+                                        ),
+                                      ),
+                                    if (contact != null &&
+                                        !conversation.isGroup) ...[
+                                      CharacterAvatar(
+                                        character: contact,
+                                        radius: skin == AppSkin.instagram
+                                            ? 16
+                                            : 19,
+                                        avatarOverride: state.avatarRefFor(
+                                          conversation,
+                                          contact,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                    ],
+                                    Expanded(
+                                      child: Text(
+                                        conversation.isGroup
+                                            ? conversation.title
+                                            : contact?.displayName ??
+                                                  conversation.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (skin == AppSkin.instagram) ...[
+                            if (room >= 96)
+                              _ornament(Icons.add_reaction_outlined),
+                            if (room >= 32) _ornament(Icons.call_outlined),
+                            if (room >= 64) _ornament(Icons.videocam_outlined),
+                          ] else ...[
+                            if (skin == AppSkin.whatsapp && room >= 64)
+                              _ornament(Icons.videocam_outlined),
+                            if (room >= 32) _ornament(Icons.call),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
           ),
-        // The soft squares that float over the thread without boxing it in:
-        // the menu on the left, and — unless it has been put away — the looks
-        // sheet on the right.
-        Positioned(
-          top: topInset + 6,
-          left: 8,
-          child: Builder(
-            builder: (ctx) => _ChatMenuButton(
+          Positioned(
+            top: topInset + (skin == AppSkin.maichat ? 6 : 4),
+            left: skin == AppSkin.maichat ? 8 : null,
+            right: skin == AppSkin.maichat ? null : 4,
+            child: _ChatMenuButton(
+              icon: skin == AppSkin.maichat ? Icons.menu : Icons.more_vert,
+              tooltip: skin == AppSkin.maichat ? 'Menu' : 'Chat menu',
               opacity: ui.menuButtonOpacity,
               onTap: _togglePane,
             ),
           ),
-        ),
         if (ui.looksButtonEnabled)
           Positioned(
-            top: topInset + 6,
-            right: 8,
+            top: topInset + (skin == AppSkin.maichat ? 6 : 4),
+            right: skin == AppSkin.maichat ? 8 : 56,
             child: _ChatMenuButton(
               buttonKey: chatLooksButtonKey,
               icon: Icons.style_outlined,
@@ -983,7 +1149,9 @@ class _ChatScreenState extends State<ChatScreen> {
       canPop: !_drawerVisible && !_asideVisible && !_asideOpen,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_asideVisible || _asideOpen) {
+        if (skin != AppSkin.maichat && _drawerVisible) {
+          _setPaneOpen(false);
+        } else if (_asideVisible || _asideOpen) {
           if (!_aside.dismissTransientUi()) _closeAside();
         } else {
           _setPaneOpen(false);
@@ -996,6 +1164,7 @@ class _ChatScreenState extends State<ChatScreen> {
           key: ValueKey('chat-panes-${conversation.id}'),
           drawer: hosted ? widget.host!.drawer(context) : _drawer,
           allowDrawer: true,
+          rightMenu: skin != AppSkin.maichat,
           menuStyle: state.appearance.mobileChatMenuStyle,
           drawerOpen: _drawerOpen,
           onDrawerOpen: _setPaneOpen,
@@ -1005,11 +1174,36 @@ class _ChatScreenState extends State<ChatScreen> {
           asideArrowOpacity: state.btwSettings.mainChatArrowOpacity,
           background: ColoredBox(
             color: bg ?? Theme.of(context).scaffoldBackgroundColor,
-            child: _backgroundFor(
-              conversation: conversation,
-              ui: ui,
-              characterBackground: characterBackground,
-            ),
+            child:
+                _backgroundFor(
+                  conversation: conversation,
+                  ui: ui,
+                  characterBackground: characterBackground,
+                ) ??
+                (ui.backgroundColor != null
+                    ? null
+                    : switch (skin) {
+                        AppSkin.telegram => RepaintBoundary(
+                          child: CustomPaint(painter: ChatWallpaper(dark)),
+                        ),
+                        AppSkin.whatsapp => DecoratedBox(
+                          decoration: BoxDecoration(
+                            image: DecorationImage(
+                              image: const AssetImage(
+                                'assets/chat/doodles.png',
+                              ),
+                              fit: BoxFit.fitWidth,
+                              alignment: Alignment.topCenter,
+                              repeat: ImageRepeat.repeatY,
+                              colorFilter: ColorFilter.mode(
+                                dark ? Colors.white : const Color(0xff444444),
+                                BlendMode.srcIn,
+                              ),
+                            ),
+                          ),
+                        ),
+                        _ => null,
+                      }),
           ),
           onAsideOpen: _setAsideOpen,
           onAsideVisible: (visible) {
@@ -1303,7 +1497,22 @@ class _ChatScreenState extends State<ChatScreen> {
         // Everything the bubble is drawn from. Unchanged since the last build
         // means the bubble is unchanged, and handing back the very same widget
         // lets Flutter skip the subtree — see [_CachedBubble].
+        bool sameSpeaker(int at) {
+          final other = conversation.messages[at];
+          return other.role == message.role &&
+              other.speakerId == message.speakerId &&
+              other.speakerName == message.speakerName;
+        }
+
+        final firstInGroup = msgIndex == 0 || !sameSpeaker(msgIndex - 1);
+        final lastInGroup = isLast || !sameSpeaker(msgIndex + 1);
+        final popToken = _popTokens[msgIndex];
         final signature = <Object?>[
+          state.viewPrefs.skin,
+          isLast,
+          firstInGroup,
+          lastInGroup,
+          popToken,
           message,
           ui,
           speaker,
@@ -1323,6 +1532,9 @@ class _ChatScreenState extends State<ChatScreen> {
           return cached.widget;
         }
         final bubble = MessageBubble(
+            firstInGroup: firstInGroup,
+            lastInGroup: lastInGroup,
+            popToken: popToken,
           key: editing ? ValueKey('edit-${conversation.id}-$msgIndex') : null,
           message: message,
           ui: ui,
@@ -1793,11 +2005,15 @@ class _ChatScreenState extends State<ChatScreen> {
                 ? const SizedBox(width: double.infinity)
                 : _maybeRiser(
                     expressive: expressive,
+                    panelSkin: state.viewPrefs.skin,
+                    panelKey: const Key('skin-attach-panel'),
                     roundTop: attachIsTop,
                     outline: ui.composerOutline,
                     scheme: scheme,
                     child: _AttachBar(
-                      flush: expressive,
+                      messenger: state.viewPrefs.skin != AppSkin.maichat,
+                      flush:
+                          expressive || state.viewPrefs.skin != AppSkin.maichat,
                       attachments: _attachments,
                       onGallery: () => _attachFromGallery(state),
                       onDevice: () => _attachFromDevice(state),
@@ -1859,6 +2075,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 // animating the height alone.
                 : _maybeRiser(
                     expressive: expressive,
+                    panelSkin: state.viewPrefs.skin,
                     roundTop: opsIsTop,
                     outline: ui.composerOutline,
                     scheme: scheme,
@@ -1955,6 +2172,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                   onPressed: () => _toggleGroupBar(state),
                                   icon: const Icon(Icons.groups_outlined),
                                 ),
+                              if (state.viewPrefs.skin != AppSkin.maichat)
+                                _ImpersonateButton(
+                                  persona: persona,
+                                  onTap: () => _openImpersonatePicker(state),
+                                ),
                               // A host's own symbols (the Studio's way back to
                               // its areas), nearest the ⋯ that opened them.
                               for (final action
@@ -1968,7 +2190,9 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
           ),
-          if (ui.composerStyle == ComposerStyle.legacy)
+          if (state.viewPrefs.skin != AppSkin.maichat)
+            _skinComposer(state, persona, expressive)
+          else if (ui.composerStyle == ComposerStyle.legacy)
             _legacyComposerRow(state, persona)
           else
             _expressiveComposerBox(state, ui, persona, panelAboveBox),
@@ -1977,9 +2201,132 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  /// The legacy composer's send bar: impersonate avatar, a bordered field, the
-  /// ⋯ operations button and Send, all in one row. Unchanged from before the
-  /// expressive composer arrived.
+  // Reference artwork only; never expose unavailable actions.
+  Widget _ornament(IconData icon) => ExcludeSemantics(
+    child: IgnorePointer(
+      child: SizedBox(width: 32, child: Icon(icon, size: 22)),
+    ),
+  );
+
+  Widget _skinComposer(AppState state, Character? persona, bool floating) {
+    final skin = state.viewPrefs.skin;
+    final insta = skin == AppSkin.instagram;
+    final wa = skin == AppSkin.whatsapp;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final accent = insta
+        ? const Color(0xff6457ef)
+        : wa
+        ? const Color(0xff1dab61)
+        : const Color(0xff209ef4);
+    final send = SizedBox(
+      width: 44,
+      child: IconButtonTheme(
+        data: IconButtonThemeData(
+          style: IconButton.styleFrom(
+            backgroundColor: accent,
+            foregroundColor: Colors.white,
+            disabledBackgroundColor: accent.withValues(alpha: .55),
+            disabledForegroundColor: Colors.white,
+            shape: const CircleBorder(),
+          ),
+        ),
+        child: _sendButton(state),
+      ),
+    );
+    final picture = IconButton(
+      tooltip: 'Attachments',
+      isSelected: _showAttachBar,
+      onPressed: () => setState(() => _showAttachBar = !_showAttachBar),
+      icon: const Icon(Icons.attach_file),
+      style: insta
+          ? IconButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: Colors.white,
+              shape: const CircleBorder(),
+            )
+          : null,
+    );
+    return Row(
+      key: floating ? _composerDockKey : null,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(26),
+              color: insta
+                  ? dark
+                        ? const Color(0xff262626)
+                        : const Color(0xffefefef)
+                  : dark
+                  ? wa
+                        ? const Color(0xff202c33)
+                        : const Color(0xff25303c)
+                  : Colors.white,
+            ),
+            child: Row(
+              children: [
+                if (insta) picture,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    key: const Key('composer-field'),
+                    controller: _input,
+                    focusNode: _composerFocus,
+                    minLines: 1,
+                    maxLines: 5,
+                    textInputAction: TextInputAction.newline,
+                    keyboardType: TextInputType.multiline,
+                    decoration: InputDecoration.collapsed(
+                      hintText: persona != null
+                          ? 'Message as ${persona.displayName}'
+                          : insta
+                          ? 'Message...'
+                          : 'Message',
+                    ),
+                  ),
+                ),
+                if (!insta) SizedBox(width: 44, child: picture),
+                SizedBox(
+                  width: 44,
+                  child: IconButton(
+                    key: const Key('composer-ops-button'),
+                    tooltip: 'More',
+                    isSelected: _showOps,
+                    onPressed: () => setState(() => _showOps = !_showOps),
+                    style: IconButton.styleFrom(
+                      shape: const CircleBorder(),
+                      foregroundColor: _showOps
+                          ? accent
+                          : dark
+                          ? Colors.white70
+                          : Colors.black54,
+                      backgroundColor: _showOps
+                          ? accent.withValues(alpha: .15)
+                          : Colors.transparent,
+                    ),
+                    icon: AnimatedRotation(
+                      turns: _showOps ? .125 : 0,
+                      duration: const Duration(milliseconds: 160),
+                      child: Icon(
+                        insta
+                            ? Icons.add_circle_outline
+                            : Icons.more_horiz_rounded,
+                      ),
+                    ),
+                  ),
+                ),
+                if (!wa) send,
+              ],
+            ),
+          ),
+        ),
+        if (wa) ...[const SizedBox(width: 4), send],
+      ],
+    );
+  }
+
   Widget _legacyComposerRow(AppState state, Character? persona) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -2108,7 +2455,11 @@ class _ChatScreenState extends State<ChatScreen> {
       duration: const Duration(milliseconds: 150),
       curve: Curves.easeOut,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
+        color: _chatSurface(
+          scheme,
+          state.viewPrefs.skin,
+          scheme.surfaceContainerHigh,
+        ),
         borderRadius: radius,
         // The outline follows the Material theme and lifts into a primary-tinted,
         // thicker line the moment the box takes focus — with a soft glow of the
@@ -2206,12 +2557,42 @@ class _ChatScreenState extends State<ChatScreen> {
   /// into one shape whose bottom is attached to the composer. In the legacy
   /// composer this is a no-op and the panel keeps its own flat styling.
   Widget _maybeRiser({
+    AppSkin panelSkin = AppSkin.maichat,
+    Key? panelKey,
     required bool expressive,
     required bool roundTop,
     required bool outline,
     required ColorScheme scheme,
     required Widget child,
   }) {
+    if (panelSkin != AppSkin.maichat) {
+      final dark = scheme.brightness == Brightness.dark;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Material(
+          key: panelKey ?? const Key('skin-ops-strip'),
+          color: switch (panelSkin) {
+            AppSkin.instagram =>
+              dark ? const Color(0xff262626) : const Color(0xffefefef),
+            AppSkin.whatsapp => dark ? const Color(0xff202c33) : Colors.white,
+            _ => dark ? const Color(0xff25303c) : Colors.white,
+          },
+          elevation: 2,
+          shadowColor: Colors.black26,
+          borderRadius: BorderRadius.circular(26),
+          clipBehavior: Clip.antiAlias,
+          child: IconButtonTheme(
+            data: IconButtonThemeData(
+              style: IconButton.styleFrom(
+                shape: const CircleBorder(),
+                foregroundColor: scheme.primary,
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      );
+    }
     if (!expressive) return child;
     const r = Radius.circular(28);
     final radius = BorderRadius.only(
@@ -2341,7 +2722,11 @@ class _ChatScreenState extends State<ChatScreen> {
           onPressed: value.text.trim().isEmpty && _attachments.isEmpty
               ? null
               : () => _send(state),
-          icon: const Icon(Icons.arrow_upward),
+          icon: Icon(switch (state.viewPrefs.skin) {
+            AppSkin.maichat => Icons.arrow_upward,
+            AppSkin.instagram => Icons.send_outlined,
+            _ => Icons.send_rounded,
+          }),
         );
       },
     );
@@ -2665,6 +3050,7 @@ class _AttachBar extends StatelessWidget {
     required this.onRemove,
     required this.onClose,
     this.flush = false,
+    required this.messenger,
   });
 
   final List<MessageImage> attachments;
@@ -2677,6 +3063,7 @@ class _AttachBar extends StatelessWidget {
   /// tray drops its own rounded fill and bottom margin and just lays out its
   /// contents flush within it.
   final bool flush;
+  final bool messenger;
 
   /// Height of the picture band. Tall enough to actually see what is queued —
   /// the point of the preview — while leaving the thread visible above it.
@@ -2738,6 +3125,7 @@ class _AttachBar extends StatelessWidget {
                     ? Row(
                         children: [
                           _AttachChoice(
+                            messenger: messenger,
                             key: const Key('attach-from-gallery'),
                             icon: Icons.photo_library_outlined,
                             label: 'From gallery',
@@ -2745,6 +3133,7 @@ class _AttachBar extends StatelessWidget {
                           ),
                           const SizedBox(width: 6),
                           _AttachChoice(
+                            messenger: messenger,
                             key: const Key('attach-from-device'),
                             icon: Icons.add_photo_alternate_outlined,
                             label: 'From device',
@@ -2757,6 +3146,7 @@ class _AttachBar extends StatelessWidget {
                     : Align(
                         alignment: Alignment.centerLeft,
                         child: _AttachChoice(
+                          messenger: messenger,
                           key: const Key('attach-another'),
                           icon: Icons.add,
                           label: 'Add',
@@ -2786,19 +3176,21 @@ class _AttachChoice extends StatelessWidget {
     super.key,
     required this.icon,
     required this.label,
+    required this.messenger,
     required this.onTap,
   });
 
   final IconData icon;
   final String label;
+  final bool messenger;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final color = scheme.onSecondaryContainer;
+    final color = messenger ? scheme.onSurface : scheme.onSecondaryContainer;
     return Material(
-      color: scheme.secondaryContainer,
+      color: messenger ? Colors.transparent : scheme.secondaryContainer,
       borderRadius: BorderRadius.circular(20),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -3359,6 +3751,7 @@ class _ChatPanes extends StatefulWidget {
     super.key,
     required this.drawer,
     required this.allowDrawer,
+    required this.rightMenu,
     required this.menuStyle,
     required this.drawerOpen,
     required this.onDrawerOpen,
@@ -3377,6 +3770,7 @@ class _ChatPanes extends StatefulWidget {
 
   final Widget drawer;
   final bool allowDrawer;
+  final bool rightMenu;
   final MobileChatMenuStyle menuStyle;
   final bool drawerOpen;
   final ValueChanged<bool> onDrawerOpen;
@@ -3528,7 +3922,10 @@ class _ChatPanesState extends State<_ChatPanes> with TickerProviderStateMixin {
         _ownerPointer != null) {
       return false;
     }
-    if (!_rootWide && (_progress > 0 || widget.drawerOpen)) return false;
+    if ((!_rootWide || widget.rightMenu) &&
+        (_progress > 0 || widget.drawerOpen)) {
+      return false;
+    }
     final point = event.localPosition;
     if (point.dy < _asideHandleTop || point.dy > _asideHandleTop + 48) {
       return false;
@@ -3642,6 +4039,13 @@ class _ChatPanesState extends State<_ChatPanes> with TickerProviderStateMixin {
     if (local.dx < 0 || local.dx > _rootWidth) return false;
     if (!_rootWide && _asidePresent) return false;
     final shown = _drawerWidth * _progress;
+    if (widget.rightMenu) {
+      if (shown > 0) return true;
+      // The side-thread tab owns its part of the right edge.
+      return !_asidePresent &&
+          !_canStartAsideDrag(event) &&
+          local.dx > _rootWidth - 20;
+    }
     if (shown == 0) return local.dx < 20;
     return !_rootWide || local.dx <= shown;
   }
@@ -3691,7 +4095,11 @@ class _ChatPanesState extends State<_ChatPanes> with TickerProviderStateMixin {
 
   void _dragUpdated(DragUpdateDetails details) {
     if (_ownerPointer == null || _externalCancel) return;
-    final after = (_progress + details.delta.dx / _drawerWidth).clamp(0.0, 1.0);
+    final after =
+        (_progress +
+                (widget.rightMenu ? -details.delta.dx : details.delta.dx) /
+                    _drawerWidth)
+            .clamp(0.0, 1.0);
     _controller.value = after;
     if (after > 0) {
       _reportOpen(true);
@@ -3707,7 +4115,8 @@ class _ChatPanesState extends State<_ChatPanes> with TickerProviderStateMixin {
       _externalCancel = false;
       return;
     }
-    final velocity = details.primaryVelocity ?? 0.0;
+    final velocity =
+        (details.primaryVelocity ?? 0.0) * (widget.rightMenu ? -1 : 1);
     final bool target;
     if (velocity > _flingVelocity) {
       target = true;
@@ -3863,7 +4272,7 @@ class _ChatPanesState extends State<_ChatPanes> with TickerProviderStateMixin {
           animation: motion,
           child: chat,
           builder: (context, chatChild) {
-            final progress = _progress;
+            final progress = widget.rightMenu ? 0.0 : _progress;
             final menuWidth = _drawerWidth * progress;
             final maximumAside = width - menuWidth - 280;
             final minimumAside = maximumAside.clamp(0.0, 280.0);
@@ -3976,7 +4385,7 @@ class _ChatPanesState extends State<_ChatPanes> with TickerProviderStateMixin {
           animation: motion,
           child: chat,
           builder: (context, chatChild) {
-            final progress = _progress;
+            final progress = widget.rightMenu ? 0.0 : _progress;
             final offset =
                 (slide ? _drawerWidth * progress : 0.0) -
                 width * _asideProgress;
@@ -4040,6 +4449,56 @@ class _ChatPanesState extends State<_ChatPanes> with TickerProviderStateMixin {
         );
       }
 
+      // The skin menu sits above both layouts, never resizing the thread.
+      final surface = widget.rightMenu
+          ? AnimatedBuilder(
+              animation: _controller,
+              child: body,
+              builder: (context, content) {
+                final progress = _progress;
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ExcludeFocus(
+                      excluding: progress > 0,
+                      child: ExcludeSemantics(
+                        excluding: progress > 0,
+                        child: IgnorePointer(
+                          ignoring: progress > 0,
+                          child: content,
+                        ),
+                      ),
+                    ),
+                    if (progress > 0) ...[
+                      GestureDetector(
+                        key: const Key('chat-drawer-scrim'),
+                        onTap: _close,
+                        child: Semantics(
+                          label: 'Close menu',
+                          button: true,
+                          child: ColoredBox(
+                            color: Colors.black.withValues(
+                              alpha: .32 * progress,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
+                        width: _drawerWidth,
+                        child: Transform.translate(
+                          offset: Offset(_drawerWidth * (1 - progress), 0),
+                          child: drawerLayer,
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              },
+            )
+          : body;
       return Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (event) {
@@ -4086,7 +4545,7 @@ class _ChatPanesState extends State<_ChatPanes> with TickerProviderStateMixin {
           child: Stack(
             clipBehavior: Clip.hardEdge,
             children: [
-              Positioned.fill(child: body),
+              Positioned.fill(child: surface),
               if (!wide)
                 Positioned.fill(
                   child: AnimatedBuilder(
@@ -4310,7 +4769,14 @@ class _ChatDrawerState extends State<_ChatDrawer> {
         );
     }
 
+    final skin = context.select<AppState, AppSkin>(
+      (state) => state.viewPrefs.skin,
+    );
+    final scheme = Theme.of(context).colorScheme;
     return Drawer(
+      backgroundColor: skin == AppSkin.maichat
+          ? null
+          : _chatSurface(scheme, skin, scheme.surface),
       child: SafeArea(
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 260),

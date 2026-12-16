@@ -7,9 +7,14 @@ import 'package:maichat/models/character.dart';
 import 'package:maichat/models/chat_interface.dart';
 import 'package:maichat/models/message.dart';
 import 'package:maichat/models/provider.dart';
+import 'package:maichat/models/view_prefs.dart';
+import 'package:maichat/screens/character_sheet_screen.dart';
+import 'package:maichat/screens/chat_memory_panel.dart';
+import 'package:maichat/screens/presets/chat_preset_panel.dart';
 import 'package:maichat/screens/chat_screen.dart';
 import 'package:maichat/services/chat_client.dart';
 import 'package:maichat/state/app_state.dart';
+import 'package:maichat/widgets/character_avatar.dart';
 import 'package:provider/provider.dart' hide Provider;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -105,6 +110,92 @@ void _expectPosition(
 }
 
 void main() {
+  for (final skin in AppSkin.values.where((s) => s != AppSkin.maichat)) {
+    testWidgets('$skin header name and avatar open the character profile', (
+      tester,
+    ) async {
+      final fixture = await _boot(tester);
+      await fixture.state.setSkin(skin);
+      await tester.pumpAndSettle();
+      final header = find.byKey(const Key('chat-header-contact'));
+      for (final target in [find.text('Alice'), find.byType(CharacterAvatar)]) {
+        await tester.tap(find.descendant(of: header, matching: target));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<CharacterSheetScreen>(find.byType(CharacterSheetScreen))
+              .characterId,
+          'a',
+        );
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('The story begins.'), findsOneWidget);
+      }
+    });
+
+    testWidgets(
+      '$skin chat menu overlays the right edge with preset and memory panels',
+      (tester) async {
+        final fixture = await _boot(tester);
+        await fixture.state.setSkin(skin);
+        await tester.pumpAndSettle();
+        final menu = find.byTooltip('Chat menu');
+        expect(tester.getCenter(menu).dx, greaterThan(360));
+        expect(find.byTooltip('Open menu'), findsNothing);
+        expect(find.byTooltip('Looks'), findsOneWidget);
+        final original = tester.getRect(_main);
+        await tester.tap(menu);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 48));
+        expect(tester.getRect(_main), original);
+        expect(_drawer(tester).right, greaterThan(original.right));
+        await tester.pumpAndSettle();
+        expect(_drawer(tester).right, closeTo(original.right, .1));
+        expect(tester.getRect(_main), original);
+        for (final (name, type) in [
+          ('Preset', ChatPresetPanel),
+          ('Memory', ChatMemoryPanel),
+        ]) {
+          await tester.tap(find.text(name));
+          await tester.pumpAndSettle();
+          expect(find.byType(type), findsOneWidget);
+          await tester.tap(find.byTooltip('Back'));
+          await tester.pumpAndSettle();
+        }
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(_pane, findsNothing);
+        expect(find.byTooltip('Impersonate a character'), findsNothing);
+        expect(find.byIcon(Icons.emoji_emotions_outlined), findsNothing);
+        await tester.tap(find.byKey(const Key('composer-ops-button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('skin-ops-strip')), findsOneWidget);
+        expect(
+          find.byTooltip('Impersonate a character').hitTestable(),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('composer-ops-button')));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const Key('composer-field')), '/btw');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('chat-ask-aside')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('btw-close')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('btw-reopen')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.byKey(chatMenuButtonKey).hitTestable(), findsOneWidget);
+        await fixture.state.setSkin(AppSkin.maichat);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getCenter(find.byKey(chatMenuButtonKey)).dx,
+          lessThan(60),
+        );
+      },
+    );
+  }
   for (final composer in ComposerStyle.values) {
     for (final mode in MobileChatMenuStyle.values) {
       for (final surface in ['drawer', 'scrim']) {

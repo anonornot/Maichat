@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:maichat/main.dart';
 import 'package:maichat/models/character.dart';
 import 'package:maichat/models/view_prefs.dart';
+import 'package:maichat/screens/character_sheet_screen.dart';
 import 'package:maichat/widgets/app_drawer.dart';
 import 'package:maichat/screens/contact_home.dart';
 import 'package:maichat/screens/home_screen.dart';
@@ -222,6 +223,41 @@ void main() {
         expect(state.active.id, latest);
       },
     );
+    testWidgets('$skin dark profile retains actions, notes and tags', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      final state = AppState();
+      await state.init();
+      await state.setSkin(skin);
+      final person = Character(
+        id: 'zoe',
+        name: 'Zoe',
+        firstMes: 'Welcome',
+        tags: ['Explorer'],
+        creatorNotes: 'Sample notes',
+      );
+      await state.addCharacter(person);
+      state.startChatWithCharacter(person);
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: state,
+          child: MaterialApp(
+            theme: ThemeData.dark(),
+            home: const CharacterSheetScreen(characterId: 'zoe'),
+          ),
+        ),
+      );
+      expect(find.text('Zoe'), findsOneWidget);
+      expect(find.text('Explorer'), findsOneWidget);
+      expect(find.text('Sample notes', findRichText: true), findsWidgets);
+      expect(find.text('Most recent chat'), findsOneWidget);
+      expect(find.text('New chat'), findsOneWidget);
+      expect(find.byTooltip('Edit'), findsOneWidget);
+      await tester.tap(find.byTooltip('Star'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Unstar'), findsOneWidget);
+    });
   }
 
   testWidgets('Chats from a direct conversation shows only that character', (

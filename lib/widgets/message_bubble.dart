@@ -1,9 +1,15 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'package:provider/provider.dart';
+
+import '../models/view_prefs.dart';
+import '../state/app_state.dart';
 import '../models/character.dart';
 import '../models/chat_interface.dart';
 import '../models/message.dart';
@@ -14,6 +20,8 @@ import 'message_html.dart';
 import 'message_markdown.dart';
 import 'smooth_image.dart';
 import 'thinking_block.dart';
+import 'messenger_bubble_colors.dart';
+import 'wa_bubble_shape.dart';
 
 /// One chat turn, drawn per the current [ChatInterface]: each role's own avatar
 /// (size/shape/corner rounding/fit/offset and which side it sits on), where the
@@ -44,6 +52,9 @@ class MessageBubble extends StatelessWidget {
     this.userAvatarOverride,
     this.onImageTap,
     this.streaming = false,
+    this.firstInGroup = true,
+    this.lastInGroup = true,
+    this.popToken,
     this.editing = false,
     this.editController,
     this.onEditSave,
@@ -117,6 +128,12 @@ class MessageBubble extends StatelessWidget {
 
   /// Whether a reply is currently streaming — disables mutating actions.
   final bool streaming;
+  final bool firstInGroup, lastInGroup;
+
+  /// Unique identity for a live arrival, stable across streaming replacements.
+  /// Historical turns and previews leave this null.
+  final Object? popToken;
+  static final _played = Expando<bool>();
 
   /// Whether this turn is being edited **in place**.
   ///
@@ -163,35 +180,172 @@ class MessageBubble extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final isUser = message.isUser;
     final style = ui.avatarFor(isUser);
-    final side = style.side;
-
-    final Color bubbleColor;
-    final Color textColor;
-    if (message.error) {
-      bubbleColor = scheme.errorContainer;
-      textColor = scheme.onErrorContainer;
-    } else if (isUser) {
-      bubbleColor = ui.userBubbleColor != null
-          ? Color(ui.userBubbleColor!)
-          : scheme.primaryContainer;
-      textColor = ui.userTextColor != null
-          ? Color(ui.userTextColor!)
-          : scheme.onPrimaryContainer;
-    } else {
-      bubbleColor = ui.botBubbleColor != null
-          ? Color(ui.botBubbleColor!)
-          : scheme.surfaceContainerHighest;
-      textColor = ui.botTextColor != null
-          ? Color(ui.botTextColor!)
-          : scheme.onSurface;
+    final skin = context.select<AppState?, AppSkin>(
+      (state) => state?.viewPrefs.skin ?? AppSkin.maichat,
+    );
+    final messenger = skin != AppSkin.maichat;
+    final side = messenger
+        ? (isUser ? ChatSide.right : ChatSide.left)
+        : style.side;
+    final dark = scheme.brightness == Brightness.dark;
+    final background = isUser ? ui.userBubbleColor : ui.botBubbleColor;
+    final foreground = isUser ? ui.userTextColor : ui.botTextColor;
+    final (fill, ink, stops) = switch (!ui.bubbles || background != null
+        ? AppSkin.maichat
+        : skin) {
+      AppSkin.maichat => (
+        isUser ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+        isUser ? scheme.onPrimaryContainer : scheme.onSurface,
+        null,
+      ),
+      AppSkin.whatsapp => (
+        Color(
+          isUser
+              ? (dark ? 0xff005c4b : 0xffd9fdd3)
+              : (dark ? 0xff1f272a : 0xffffffff),
+        ),
+        Color(dark ? 0xffe9edef : 0xff111b21),
+        null,
+      ),
+      AppSkin.telegram => (
+        Color(
+          dark
+              ? 0xff25303c
+              : isUser
+              ? 0xffeffedd
+              : 0xffffffff,
+        ),
+        dark ? Colors.white : Colors.black,
+        dark && isUser ? telegramOutgoingDarkColors : null,
+      ),
+      AppSkin.instagram => (
+        Color(dark ? 0xff262626 : 0xffeeeeee),
+        dark || isUser ? Colors.white : Colors.black,
+        isUser ? instagramOutgoingColors : null,
+      ),
+    };
+    final error = message.error;
+    final showCaret = pending && !error && message.content.isEmpty;
+    final bubbleColor = error
+        ? scheme.errorContainer
+        : background == null
+        ? fill
+        : Color(background);
+    final textColor = error
+        ? scheme.onErrorContainer
+        : foreground == null
+        ? ink
+        : Color(foreground);
+    Widget bubble(
+      Widget child, {
+      bool continuation = false,
+      bool typing = false,
+    }) {
+      final frame = _bubble(
+        context,
+        child,
+        bubbleColor,
+        skin,
+        error ? null : stops,
+        left: side.isLeft,
+        continuation: continuation,
+        typing: typing || (showCaret && !isUser),
+      );
+      return frame;
     }
 
-    final showCaret = pending && message.content.isEmpty;
-    var avatar = style.show ? _avatar(context, isUser, style) : null;
     final crossAxis = side.isLeft
         ? CrossAxisAlignment.start
         : CrossAxisAlignment.end;
 
+    // The turn's text, with the swipe control tucked under it when this turn
+    // holds more than one alternative.
+    Widget content({Widget? leading}) {
+      final displayed = _displayContent;
+      final text = _text(
+        scheme,
+        textColor,
+        showCaret,
+        typing: skin == AppSkin.whatsapp && !isUser,
+        selectable: true,
+        displayed: displayed,
+        leading: leading,
+      );
+      // Pictures sit above the words, the way every messaging app draws them —
+      // and a picture sent with nothing typed is the whole message.
+      final Widget body;
+      if (!message.hasImages) {
+        body = text;
+      } else {
+        body = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: crossAxis,
+          children: [
+              _attachments(context),
+            if (showCaret ||
+                message.content.isNotEmpty ||
+                (messenger && _isEditing)) ...[
+              const SizedBox(height: 6),
+              text,
+            ],
+          ],
+        );
+      }
+      Widget framed(Widget child) => bubble(child);
+      final showSwipes = !messenger && message.hasSwipes;
+      if ((!showSwipes && belowContent == null)) {
+        return framed(body);
+      }
+      return framed(
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          // Centred under the message, per the spec — the bubble hugs whichever of
+          // the two is wider.
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            body,
+            if (belowContent != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: belowContent,
+              ),
+            if (showSwipes) _swipeBar(context, textColor),
+          ],
+        ),
+      );
+    }
+
+    if (messenger) {
+      Widget body = content();
+      if (skin == AppSkin.instagram && !isUser) {
+        // Only the bottom bubble wears the speaker's portrait. Keep the gutter
+        // on earlier turns so every bubble in the run starts at the same x.
+        const portrait = AvatarStyle(size: 32);
+        body = Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          textDirection: TextDirection.ltr,
+          children: [
+            if (lastInGroup)
+              _avatar(context, false, portrait, fixed: true)
+            else
+              SizedBox(width: portrait.size),
+            const SizedBox(width: 12),
+            Flexible(child: body),
+          ],
+        );
+      }
+      if (_isEditing) {
+        body = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: crossAxis,
+          children: [body, _editBar(context, isUser, reserveActionBar: false)],
+        );
+      }
+      return _turn(context, skin, side, body);
+    }
+
+    var avatar = style.show ? _avatar(context, isUser, style) : null;
     // The action bar is suppressed for a still-streaming caret-only turn
     // (nothing to act on yet) and whenever no dispatcher is wired (the preview).
     // While this turn is being edited, ✕/✓ stand in its place — in the same slot,
@@ -261,45 +415,6 @@ class MessageBubble extends StatelessWidget {
             children: [thinking, bubble],
           );
 
-    // The turn's text, with the swipe control tucked under it when this turn
-    // holds more than one alternative.
-    Widget content({Widget? leading}) {
-      final text = _text(scheme, textColor, showCaret, leading: leading);
-      // Pictures sit above the words, the way every messaging app draws them —
-      // and a picture sent with nothing typed is the whole message.
-      final Widget body;
-      if (!message.hasImages) {
-        body = text;
-      } else {
-        body = Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: crossAxis,
-          children: [
-            _attachments(context),
-            if (showCaret || message.content.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              text,
-            ],
-          ],
-        );
-      }
-      if (!message.hasSwipes && belowContent == null) return body;
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        // Centred under the message, per the spec — the bubble hugs whichever of
-        // the two is wider.
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          body,
-          if (belowContent != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: belowContent,
-            ),
-          if (message.hasSwipes) _swipeBar(context, textColor),
-        ],
-      );
-    }
     // APPEND-BUILD
 
     // The name is drawn in a band spanning the whole row, so its alignment reads
@@ -348,9 +463,7 @@ class MessageBubble extends StatelessWidget {
       final Widget inner;
       switch (ui.textPlacement) {
         case TextPlacement.around:
-          inner = bubbleUnit(
-            _bubble(content(leading: avatarUnit), bubbleColor),
-          );
+          inner = bubbleUnit(content(leading: avatarUnit));
         case TextPlacement.below:
           inner = Column(
             mainAxisSize: MainAxisSize.min,
@@ -366,7 +479,7 @@ class MessageBubble extends StatelessWidget {
                 nameStyle.isNudged ? reserved(band) : band,
                 const SizedBox(height: 2),
               ],
-              bubbleUnit(_bubble(content(), bubbleColor)),
+              bubbleUnit(content()),
             ],
           );
         case TextPlacement.beside:
@@ -378,7 +491,7 @@ class MessageBubble extends StatelessWidget {
             textDirection: side.isLeft ? TextDirection.ltr : TextDirection.rtl,
             children: [
               if (avatarUnit != null) ...[avatarUnit, const SizedBox(width: 8)],
-              Flexible(child: bubbleUnit(_bubble(content(), bubbleColor))),
+              Flexible(child: bubbleUnit(content())),
             ],
           );
       }
@@ -477,31 +590,75 @@ class MessageBubble extends StatelessWidget {
       }
     }
 
+    return _turn(
+      context,
+      skin,
+      side,
+      GestureDetector(
+        // Leave long presses in the editor to its text-selection handles.
+        onLongPress: _isEditing
+            ? null
+            : (onLongPress ??
+                  (message.content.isEmpty
+                      ? null
+                      : () => _copy(context, _displayContent))),
+        child: _swipeGestures(outer),
+      ),
+    );
+  }
+
+  Widget _turn(BuildContext context, AppSkin skin, ChatSide side, Widget turn) {
+    final token = popToken;
+    if (token != null) {
+      // Weak keys keep history out of memory. A recycled list element may
+      // mount again with the same token, but must start at its final pose.
+      final animate = _played[token] != true;
+      _played[token] = true;
+      if (ui.bubbles &&
+          (skin == AppSkin.whatsapp || skin == AppSkin.instagram)) {
+        final wa = skin == AppSkin.whatsapp;
+        turn = TweenAnimationBuilder<double>(
+          key: ObjectKey(token),
+          tween: Tween(
+            begin: animate && !MediaQuery.disableAnimationsOf(context)
+                ? 0.0
+                : 1.0,
+            end: 1.0,
+          ),
+          duration: Duration(milliseconds: wa ? 240 : 250),
+          child: turn,
+          builder: (_, t, child) {
+            final progress = (wa ? Curves.easeOutCubic : Curves.easeOut)
+                .transform(t);
+            return Opacity(
+              opacity: progress,
+              child: Transform.translate(
+                offset: Offset(0, (wa ? 16 : 20) * (1 - progress)),
+                child: wa
+                    ? Transform.scale(
+                        alignment: side.isLeft
+                            ? Alignment.bottomLeft
+                            : Alignment.bottomRight,
+                        scale: .78 + .22 * Curves.easeOutBack.transform(t),
+                        child: child,
+                      )
+                    : child,
+              ),
+            );
+          },
+        );
+      }
+    }
     return Align(
       alignment: side.isLeft ? Alignment.centerLeft : Alignment.centerRight,
       child: Container(
-        // Half the configured gap above and below, so consecutive turns (and
-        // their avatars) sit [ChatInterface.messageSpacing] apart.
-        margin: EdgeInsets.symmetric(
-          vertical: (ui.messageSpacing / 2).clamp(0.0, kMaxMessageSpacing),
-          horizontal: 12,
-        ),
+        margin: _turnMargin(skin),
         constraints: BoxConstraints(
           maxWidth: ui.contentWidth.maxWidthFor(
             MediaQuery.sizeOf(context).width,
           ),
         ),
-        child: GestureDetector(
-          // A long press on a turn being edited belongs to the editor's own
-          // text-selection handles, not to the message action sheet.
-          onLongPress: _isEditing
-              ? null
-              : (onLongPress ??
-                    (message.content.isEmpty
-                        ? null
-                        : () => _copy(context, _displayContent))),
-          child: _swipeGestures(outer),
-        ),
+        child: turn,
       ),
     );
   }
@@ -603,7 +760,11 @@ class MessageBubble extends StatelessWidget {
   /// and a slot that changed size would shift the words above it — and, in a
   /// reversed thread, every message above those. So the slot keeps whatever size
   /// this turn's real bar has, whatever the reader has configured into it.
-  Widget _editBar(BuildContext context, bool isUser) {
+  Widget _editBar(
+    BuildContext context,
+    bool isUser, {
+    bool reserveActionBar = true,
+  }) {
     final scheme = Theme.of(context).colorScheme;
     Widget button(
       Key key,
@@ -646,7 +807,7 @@ class MessageBubble extends StatelessWidget {
     // The same padding the action bar wears, so ✕ and ✓ land exactly where its
     // first two symbols were.
     const inset = EdgeInsets.only(top: 1, left: 2, right: 2);
-    final replaced = _actionsBar(context, isUser);
+    final replaced = reserveActionBar ? _actionsBar(context, isUser) : null;
     if (replaced == null) return Padding(padding: inset, child: bar);
     return Stack(
       alignment: AlignmentDirectional.centerStart,
@@ -820,7 +981,12 @@ class MessageBubble extends StatelessWidget {
   /// This role's avatar: the character's picture for a bot turn that has one,
   /// otherwise a generic person/bot glyph. In [interactive] mode it wears a
   /// frame and a corner handle so the preview can drag and resize it.
-  Widget _avatar(BuildContext context, bool isUser, AvatarStyle style) {
+  Widget _avatar(
+    BuildContext context,
+    bool isUser,
+    AvatarStyle style, {
+    bool fixed = false,
+  }) {
     final size = style.size;
     final Widget base;
     if (!isUser && character != null) {
@@ -850,7 +1016,7 @@ class MessageBubble extends StatelessWidget {
       );
     }
 
-    if (!interactive) {
+    if (!interactive || fixed) {
       final tap = onAvatarTap;
       return Transform.translate(
         offset: style.offset,
@@ -919,16 +1085,23 @@ class MessageBubble extends StatelessWidget {
     ColorScheme scheme,
     Color color,
     bool showCaret, {
+    required bool typing,
+    required bool selectable,
+    required String displayed,
     Widget? leading,
   }) {
     if (showCaret) {
-      final spinner = SizedBox(
-        height: 16,
-        width: 16,
-        child: CircularProgressIndicator(strokeWidth: 2, color: color),
-      );
+      final spinner = typing
+          ? _TypingDots(color)
+          : SizedBox(
+              height: 16,
+              width: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: color),
+            );
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
+        padding: typing
+            ? EdgeInsets.zero
+            : const EdgeInsets.symmetric(vertical: 2),
         // Keep the avatar visible while streaming in the "around" placement.
         child: leading == null
             ? spinner
@@ -940,44 +1113,54 @@ class MessageBubble extends StatelessWidget {
       );
     }
     final style = TextStyle(color: color, fontSize: ui.fontSize, height: 1.35);
-    final content = _displayContent;
+    final content = displayed;
 
     // Being edited: the words become editable exactly where they sit, in the same
     // font, size and colour, inside the same bubble. Nothing around them changes.
     if (_isEditing) return _editor(style, color, leading: leading);
 
+    return _formatted(content, scheme, color, style, selectable: selectable, leading: leading);
+  }
+
+  Widget _beside(Widget body, Widget? leading) => leading == null
+      ? body
+      : Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            leading,
+            const SizedBox(width: 10),
+            Flexible(child: body),
+          ],
+        );
+
+  Widget _formatted(
+    String content,
+    ColorScheme scheme,
+    Color color,
+    TextStyle style, {
+    required bool selectable,
+    Widget? leading,
+  }) {
     // Full HTML + CSS engine for any message that contains HTML — or a picture
     // the cheap inline renderer has nowhere to draw.
     if (ui.markdown && content.isNotEmpty && messageNeedsHtml(content)) {
-      final html = SelectionArea(
-        child: buildMessageHtml(
-          content,
-          HtmlMessageStyle(
-            base: color,
-            emphasis: ui.emphasisColor != null
-                ? Color(ui.emphasisColor!)
-                : color,
-            quote: ui.quoteColor != null ? Color(ui.quoteColor!) : color,
-            codeBackground: scheme.surfaceContainerLowest,
-            codeForeground: scheme.onSurface,
-            link: scheme.primary,
-            fontSize: ui.fontSize,
-            wraps: ui.activeTextWrapRules,
-          ),
+      final html = buildMessageHtml(
+        content,
+        HtmlMessageStyle(
+          base: color,
+          emphasis: ui.emphasisColor != null ? Color(ui.emphasisColor!) : color,
+          quote: ui.quoteColor != null ? Color(ui.quoteColor!) : color,
+          codeBackground: scheme.surfaceContainerLowest,
+          codeForeground: scheme.onSurface,
+          link: scheme.primary,
+          fontSize: ui.fontSize,
+          wraps: ui.activeTextWrapRules,
         ),
       );
       // The "around" float isn't possible with block HTML; sit the avatar
       // beside it instead.
-      if (leading == null) return html;
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          leading,
-          const SizedBox(width: 10),
-          Flexible(child: html),
-        ],
-      );
+      return _beside(selectable ? SelectionArea(child: html) : html, leading);
     }
 
     // Lightweight, selectable inline renderer (markdown/quotes/emphasis).
@@ -1000,22 +1183,23 @@ class MessageBubble extends StatelessWidget {
     } else {
       spans = [TextSpan(text: content, style: style)];
     }
-    return SelectableText.rich(
-      TextSpan(
-        style: style,
-        children: [
-          if (leading != null)
-            WidgetSpan(
-              alignment: PlaceholderAlignment.top,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 10, bottom: 4),
-                child: leading,
-              ),
+    final rich = TextSpan(
+      style: style,
+      children: [
+        if (leading != null)
+          WidgetSpan(
+            alignment: PlaceholderAlignment.top,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 10, bottom: 4),
+              child: leading,
             ),
-          ...spans,
-        ],
-      ),
+          ),
+        ...spans,
+      ],
     );
+    return selectable
+        ? SelectableText.rich(rich)
+        : Text.rich(rich, style: style);
   }
 
   /// The turn's words, editable in place.
@@ -1129,20 +1313,132 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  EdgeInsets _turnMargin(AppSkin skin) {
+    // Respect explicit spacing while letting each skin group consecutive turns.
+    final gap = (ui.messageSpacing / 2).clamp(0.0, kMaxMessageSpacing);
+    final custom = ui.messageSpacing != kDefaultMessageSpacing;
+    return switch (ui.bubbles ? skin : AppSkin.maichat) {
+      AppSkin.maichat => EdgeInsets.symmetric(horizontal: 12, vertical: gap),
+      AppSkin.whatsapp => EdgeInsets.fromLTRB(
+        8,
+        custom
+            ? gap
+            : firstInGroup
+            ? 4
+            : 1,
+        8,
+        custom
+            ? gap
+            : lastInGroup
+            ? 4
+            : 1,
+      ),
+      AppSkin.instagram => EdgeInsets.fromLTRB(
+        12,
+        custom
+            ? gap
+            : firstInGroup
+            ? 12
+            : 2,
+        8,
+        custom ? gap : 0,
+      ),
+      AppSkin.telegram => EdgeInsets.fromLTRB(
+        6,
+        custom ? gap : 0,
+        6,
+        custom ? gap : 5,
+      ),
+    };
+  }
+
   /// Wraps [child] in a tinted bubble, or leaves it flat ("document") when
   /// bubbles are off.
-  Widget _bubble(Widget child, Color color) {
+  Widget _bubble(
+    BuildContext context,
+    Widget child,
+    Color color,
+    AppSkin skin,
+    List<Color>? stops, {
+    required bool left,
+    required bool continuation,
+    required bool typing,
+  }) {
     if (!ui.bubbles) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
         child: child,
       );
     }
+    final alpha = ui.bubbleOpacity.clamp(0.0, 1.0);
+    final width = MediaQuery.sizeOf(context).width;
+    final messengerMaxWidth = width * .84;
+    if (skin == AppSkin.whatsapp) {
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: math.max(0, width - 64)),
+        child: Material(
+          color: color.withValues(alpha: alpha),
+          shape: WaBubbleShape(
+            fromMe: !left,
+            showTail: !continuation && (firstInGroup || typing),
+          ),
+          child: Padding(
+            padding: typing
+                ? EdgeInsets.fromLTRB(left ? 18 : 10, 13, left ? 10 : 18, 11)
+                : EdgeInsets.fromLTRB(
+                    left ? 16 : 8,
+                    firstInGroup ? 6 : 4,
+                    left ? 7 : 16,
+                    lastInGroup ? 6 : 4,
+                  ),
+            child: child,
+          ),
+        ),
+      );
+    }
+    const joined = Radius.circular(4);
+    final (radius, padding, maxWidth) = switch (skin) {
+      AppSkin.instagram => (
+        BorderRadius.circular(21).copyWith(
+          topLeft: left && !firstInGroup ? joined : null,
+          bottomLeft: left && !lastInGroup ? joined : null,
+          topRight: !left && !firstInGroup ? joined : null,
+          bottomRight: !left && !lastInGroup ? joined : null,
+        ),
+        const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        messengerMaxWidth,
+      ),
+      AppSkin.telegram => (
+        BorderRadius.circular(16).copyWith(
+          bottomLeft: left ? Radius.zero : null,
+          bottomRight: left ? null : Radius.zero,
+        ),
+        const EdgeInsets.fromLTRB(11, 7, 9, 4),
+        messengerMaxWidth,
+      ),
+      _ => (
+        BorderRadius.circular(16),
+        const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        double.infinity,
+      ),
+    };
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      constraints: skin == AppSkin.maichat
+          ? null
+          : BoxConstraints(maxWidth: maxWidth),
+      padding: padding,
       decoration: BoxDecoration(
-        color: color.withValues(alpha: ui.bubbleOpacity.clamp(0, 1)),
-        borderRadius: BorderRadius.circular(16),
+        color: stops == null ? color.withValues(alpha: alpha) : null,
+        gradient: stops == null
+            ? null
+            : LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  for (final stop in stops) stop.withValues(alpha: alpha),
+                ],
+              ),
+        borderRadius: radius,
       ),
       child: child,
     );
@@ -1497,4 +1793,56 @@ class _GenericAvatar extends StatelessWidget {
       ),
     );
   }
+}
+
+class _TypingDots extends StatefulWidget {
+  const _TypingDots(this.color);
+  final Color color;
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots>
+    with SingleTickerProviderStateMixin {
+  late final controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 700),
+  );
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      controller.reset();
+    } else if (!controller.isAnimating) {
+      controller.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Typing',
+    child: AnimatedBuilder(
+      animation: controller,
+      child: Icon(Icons.circle, color: widget.color, size: 10),
+      builder: (_, child) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: List.generate(3, (i) {
+          final lift = math.max(
+            0.0,
+            math.sin((controller.value - i * .15) * 2 * math.pi),
+          );
+          return Transform.translate(
+            offset: Offset(0, -4 * lift),
+            child: Opacity(opacity: .45 + .55 * lift, child: child),
+          );
+        }),
+      ),
+    ),
+  );
 }

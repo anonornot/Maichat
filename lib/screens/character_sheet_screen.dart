@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/character.dart';
+import '../models/view_prefs.dart';
 import '../state/app_state.dart';
 import '../widgets/avatar_dots.dart';
 import '../widgets/avatar_image.dart';
@@ -47,6 +48,26 @@ class CharacterSheetScreen extends StatelessWidget {
     final recent = state.mostRecentChatWith(character.id);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
+    final skin = state.viewPrefs.skin;
+    final custom = skin != AppSkin.maichat;
+    final actions = <FabMenuAction>[
+      if (recent != null)
+        FabMenuAction(
+          icon: Icons.forum_outlined,
+          label: 'Most recent chat',
+          onPressed: () {
+            state.selectConversation(recent.id);
+            Navigator.of(
+              context,
+            ).push(MaterialPageRoute<void>(builder: (_) => const ChatScreen()));
+          },
+        ),
+      FabMenuAction(
+        icon: Icons.chat_bubble_outline,
+        label: 'New chat',
+        onPressed: () => startCharacterChat(context, state, character),
+      ),
+    ];
     // The sheet is where a character's own theme is most worth wearing: this is
     // their page. A card with no theme of its own gets the app's, untouched.
     return CharacterThemeScope(
@@ -60,45 +81,66 @@ class CharacterSheetScreen extends StatelessWidget {
                 SliverToBoxAdapter(
                   child: _Portrait(character: character, state: state),
                 ),
-                SliverToBoxAdapter(child: TagBand(tags: character.tags)),
-                SliverToBoxAdapter(
-                  child: NotesBlock(notes: character.creatorNotes),
-                ),
-                const SliverToBoxAdapter(child: SheetDivider()),
-                SliverToBoxAdapter(
-                  child: DefinitionFolds(character: character),
-                ),
+                if (custom)
+                  SliverToBoxAdapter(
+                    child: _ProfileActions(skin: skin, actions: actions),
+                  ),
+                for (final section in [
+                  TagBand(tags: character.tags),
+                  if (!custom || character.creatorNotes.trim().isNotEmpty)
+                    NotesBlock(notes: character.creatorNotes),
+                  if (custom) _ProfileDecorations(skin),
+                  if (!custom) const SheetDivider(),
+                  DefinitionFolds(character: character),
+                ])
+                  SliverToBoxAdapter(
+                    child: switch (skin) {
+                      AppSkin.telegram => Container(
+                        margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: section,
+                        ),
+                      ),
+                      AppSkin.whatsapp => Column(
+                        children: [
+                          Divider(
+                            height: 8,
+                            thickness: 8,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.surfaceContainerHigh,
+                          ),
+                          section,
+                        ],
+                      ),
+                      AppSkin.instagram => Column(
+                        children: [const Divider(height: 1), section],
+                      ),
+                      _ => section,
+                    },
+                  ),
                 // Room for the action bubbles to sit over nothing important.
-                SliverToBoxAdapter(child: SizedBox(height: 120 + bottomInset)),
+                SliverToBoxAdapter(
+                  child: SizedBox(height: (custom ? 24 : 120) + bottomInset),
+                ),
               ],
             ),
-            Positioned.fill(
-              child: FabMenu(
-                tooltip: 'Chat',
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
-                actions: [
-                  if (recent != null)
-                    FabMenuAction(
-                      icon: Icons.forum_outlined,
-                      label: 'Most recent chat',
-                      onPressed: () {
-                        state.selectConversation(recent.id);
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const ChatScreen(),
-                          ),
-                        );
-                      },
-                    ),
-                  FabMenuAction(
-                    icon: Icons.chat_bubble_outline,
-                    label: 'New chat',
-                    onPressed: () =>
-                        startCharacterChat(context, state, character),
-                  ),
-                ],
+            if (!custom)
+              Positioned.fill(
+                child: FabMenu(
+                  tooltip: 'Chat',
+                  padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
+                  actions: actions,
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -116,29 +158,28 @@ class _SheetAppBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SliverAppBar(
-        floating: true,
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        actions: [
-          IconButton(
-            tooltip: character.starred ? 'Unstar' : 'Star',
-            icon: Icon(character.starred ? Icons.star : Icons.star_border),
-            onPressed: () => state.toggleCharacterStar(character.id),
-          ),
-          IconButton(
-            tooltip: 'Edit',
-            icon: const Icon(Icons.edit_outlined),
-            onPressed: () =>
-                openCharacterEditor(context, character: character),
-          ),
-          PopupMenuButton<CharacterAction>(
-            onSelected: (action) =>
-                runCharacterAction(context, state, character, action),
-            itemBuilder: (context) => characterMenuItems(),
-          ),
-        ],
-      );
+    floating: true,
+    backgroundColor: Colors.transparent,
+    surfaceTintColor: Colors.transparent,
+    elevation: 0,
+    actions: [
+      IconButton(
+        tooltip: character.starred ? 'Unstar' : 'Star',
+        icon: Icon(character.starred ? Icons.star : Icons.star_border),
+        onPressed: () => state.toggleCharacterStar(character.id),
+      ),
+      IconButton(
+        tooltip: 'Edit',
+        icon: const Icon(Icons.edit_outlined),
+        onPressed: () => openCharacterEditor(context, character: character),
+      ),
+      PopupMenuButton<CharacterAction>(
+        onSelected: (action) =>
+            runCharacterAction(context, state, character, action),
+        itemBuilder: (context) => characterMenuItems(),
+      ),
+    ],
+  );
 }
 
 /// The pictures at their own aspect ratio across the full width, with the name in
@@ -223,49 +264,99 @@ class _PortraitState extends State<_Portrait> {
       child: Center(child: CharacterAvatar(character: character, size: 120)),
     );
 
-    return NaturalFrame(
-      imageRef: _anchor,
-      builder: (context, size, image) => Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_pool.length < 2)
-            if (image == null)
-              fallback
-            else
-              SmoothImage(
-                image: image,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                errorBuilder: (_, _, _) => fallback,
-              )
+    final skin = widget.state.viewPrefs.skin;
+    final custom = skin != AppSkin.maichat;
+    Widget artwork(double width, ImageProvider? image) => Stack(
+      fit: StackFit.expand,
+      children: [
+        if (_pool.length < 2)
+          if (image == null)
+            fallback
           else
-            PageView.builder(
-              controller: _pages,
-              itemCount: _pool.length,
-              onPageChanged: _onPage,
-              itemBuilder: (context, i) => _PortraitPage(
-                ref: _pool[i],
-                width: size.width,
-                fallback: fallback,
-              ),
-            ),
-          _Caption(character: character),
-          if (_pool.length > 1)
-            Positioned(
-              left: 0,
-              right: 0,
-              // Clear of the caption's own band, which is the bottom of the fade.
-              bottom: 10,
-              child: IgnorePointer(
-                child: Center(
-                  child: AvatarDots(
-                    count: _pool.length,
-                    index: _index,
-                    onArtwork: true,
-                  ),
+            SmoothImage(
+              image: image,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => fallback,
+            )
+        else
+          PageView.builder(
+            controller: _pages,
+            itemCount: _pool.length,
+            onPageChanged: _onPage,
+            itemBuilder: (context, i) =>
+                _PortraitPage(ref: _pool[i], width: width, fallback: fallback),
+          ),
+        if (!custom) _Caption(character: character),
+        if (_pool.length > 1)
+          Positioned(
+            left: 0,
+            right: 0,
+            // Clear of the caption's own band, which is the bottom of the fade.
+            bottom: 10,
+            child: IgnorePointer(
+              child: Center(
+                child: AvatarDots(
+                  count: _pool.length,
+                  index: _index,
+                  onArtwork: true,
                 ),
               ),
             ),
+          ),
+      ],
+    );
+    if (!custom) {
+      return NaturalFrame(
+        imageRef: _anchor,
+        builder: (_, size, image) => artwork(size.width, image),
+      );
+    }
+    final diameter = skin == AppSkin.whatsapp ? 120.0 : 98.0;
+    final image = avatarImage(
+      _anchor,
+      displaySize: diameter,
+      devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+    );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        skin == AppSkin.instagram
+            ? 4
+            : skin == AppSkin.whatsapp
+            ? 24
+            : 0,
+        16,
+        16,
+      ),
+      child: Column(
+        children: [
+          ClipOval(
+            child: SizedBox.square(
+              dimension: diameter,
+              child: artwork(diameter, image),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            character.displayName,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: switch (skin) {
+                AppSkin.whatsapp => 26,
+                AppSkin.telegram => 20,
+                _ => 22,
+              },
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (character.hasTitle)
+            Text(character.title.trim(), textAlign: TextAlign.center),
+          Text(
+            _metadata(character),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: scheme.onSurfaceVariant),
+          ),
         ],
       ),
     );
@@ -311,11 +402,7 @@ class _Caption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final meta = <String>[
-      character.format.label,
-      if (character.creator.trim().isNotEmpty) 'by ${character.creator.trim()}',
-    ].join(' · ');
-
+    final meta = _metadata(character);
     return IgnorePointer(
       // The fade and the name are decoration; they must never eat a gesture
       // meant for the page — or for the run of pictures under them.
@@ -344,9 +431,9 @@ class _Caption extends StatelessWidget {
                   character.displayName,
                   textAlign: TextAlign.right,
                   style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 // The one-line catcher, under the name and above the
                 // provenance — the order it reads in.
@@ -355,22 +442,250 @@ class _Caption extends StatelessWidget {
                     character.title.trim(),
                     textAlign: TextAlign.right,
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          color: Colors.white.withValues(alpha: 0.92),
-                          fontStyle: FontStyle.italic,
-                        ),
+                      color: Colors.white.withValues(alpha: 0.92),
+                      fontStyle: FontStyle.italic,
+                    ),
                   ),
                 if (meta.isNotEmpty)
                   Text(
                     meta,
                     textAlign: TextAlign.right,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Colors.white.withValues(alpha: 0.82),
-                        ),
+                      color: Colors.white.withValues(alpha: 0.82),
+                    ),
                   ),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+String _metadata(Character character) => [
+  character.format.label,
+  if (character.creator.trim().isNotEmpty) 'by ${character.creator.trim()}',
+].join(' · ');
+
+class _ProfileActions extends StatelessWidget {
+  const _ProfileActions({required this.skin, required this.actions});
+  final AppSkin skin;
+  final List<FabMenuAction> actions;
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final telegram = skin == AppSkin.telegram;
+    final instagram = skin == AppSkin.instagram;
+    final radius = BorderRadius.circular(telegram ? 16 : 12);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        12,
+        instagram ? 0 : 9,
+        12,
+        telegram ? 18 : 16,
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: telegram ? 7 : 0,
+        children: [
+          for (final action in actions)
+            Flexible(
+              fit: telegram ? FlexFit.tight : FlexFit.loose,
+              child: Material(
+                color: telegram
+                    ? scheme.surfaceContainerHigh
+                    : Colors.transparent,
+                borderRadius: radius,
+                child: InkWell(
+                  borderRadius: radius,
+                  onTap: action.onPressed,
+                  child: Container(
+                    constraints: BoxConstraints(
+                      minWidth: instagram ? 76 : 96,
+                      minHeight: instagram ? 82 : 64,
+                    ),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: telegram ? 4 : 12,
+                      vertical: instagram ? 0 : 8,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          action.icon,
+                          size: instagram
+                              ? 27
+                              : telegram
+                              ? 24
+                              : 26,
+                          color: instagram ? scheme.onSurface : scheme.primary,
+                        ),
+                        SizedBox(
+                          height: instagram
+                              ? 11
+                              : telegram
+                              ? 3
+                              : 6,
+                        ),
+                        Text(
+                          action.label,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: telegram ? 11 : 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProfileDecorations extends StatelessWidget {
+  const _ProfileDecorations(this.skin);
+  final AppSkin skin;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final instagram = skin == AppSkin.instagram;
+    final telegram = skin == AppSkin.telegram;
+    final actions = switch (skin) {
+      AppSkin.instagram => const [
+        (Icons.person_outline, 'Profile'),
+        (Icons.search, 'Search'),
+        (Icons.notifications_none, 'Mute'),
+        (Icons.more_horiz, 'Options'),
+      ],
+      AppSkin.telegram => const [
+        (Icons.notifications_off_outlined, 'Mute'),
+        (Icons.call_outlined, 'Call'),
+        (Icons.card_giftcard, 'Gift'),
+      ],
+      AppSkin.whatsapp => const [
+        (Icons.call_outlined, 'Call'),
+        (Icons.videocam_outlined, 'Video'),
+        (Icons.share_outlined, 'Share'),
+        (Icons.search, 'Search'),
+      ],
+      AppSkin.maichat => const <(IconData, String)>[],
+    };
+    final rows = switch (skin) {
+      AppSkin.instagram => const [
+        (null, 'Customize', 'Theme and font'),
+        (Icons.music_note_outlined, 'Theme song', 'Off'),
+        (Icons.timelapse_outlined, 'Disappearing messages', 'Off'),
+        (Icons.lock_outline, 'Privacy & safety', ''),
+        (Icons.manage_accounts_outlined, 'Nicknames', ''),
+        (Icons.group_add_outlined, 'Create a group chat', ''),
+      ],
+      AppSkin.whatsapp => const [
+        (Icons.notifications_none, 'Notifications', ''),
+        (Icons.photo_outlined, 'Media visibility', ''),
+        (Icons.lock_outline, 'Security', ''),
+        (
+          Icons.lock_person_outlined,
+          'Chat lock',
+          'Lock and hide this chat on this device',
+        ),
+      ],
+      _ => const <(IconData?, String, String)>[],
+    };
+    return ExcludeSemantics(
+      child: IgnorePointer(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 7,
+                children: [
+                  for (final (icon, label) in actions)
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: telegram ? colors.surface : null,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          children: [
+                            Icon(
+                              icon,
+                              size: instagram ? 27 : 24,
+                              color: instagram
+                                  ? colors.onSurface
+                                  : colors.primary,
+                            ),
+                            SizedBox(height: instagram ? 11 : 5),
+                            Text(
+                              label,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: telegram ? 11 : 12,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            for (final (icon, title, subtitle) in rows)
+              Container(
+                constraints: BoxConstraints(
+                  minHeight: subtitle.isEmpty ? 47 : 58,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 5,
+                ),
+                child: Row(
+                  spacing: 13,
+                  children: [
+                    if (icon == null)
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            colors: [Colors.orange, Colors.pink, Colors.purple],
+                          ),
+                        ),
+                        child: SizedBox.square(dimension: 24),
+                      )
+                    else
+                      Icon(icon),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title, style: const TextStyle(fontSize: 16)),
+                          if (subtitle.isNotEmpty)
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 13,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
