@@ -36,6 +36,7 @@ import '../models/scenario.dart';
 import '../models/settings.dart';
 import '../models/studio.dart';
 import '../models/summary.dart';
+import '../models/texting_prefs.dart';
 import '../models/usage.dart';
 import '../models/view_prefs.dart';
 import '../services/agent_client.dart';
@@ -77,6 +78,23 @@ export 'chat_host.dart' show ChatHost, ChatPresetHost, kHostedChatPrefix;
 
 part 'chat_tools_state.dart';
 part 'btw_state.dart';
+
+/// Transient presentation metadata for one assistant generation. The token
+/// stays the same when the rewritten, stored variant replaces the draft.
+@immutable
+class TextingReplyRun {
+  const TextingReplyRun({
+    required this.conversation,
+    required this.target,
+    required this.token,
+    this.completed,
+  });
+
+  final Conversation conversation;
+  final int target;
+  final Object token;
+  final MessageVariant? completed;
+}
 
 /// Single source of truth for providers, threads and the in-flight reply.
 class AppState extends ChangeNotifier {
@@ -709,6 +727,15 @@ class AppState extends ChangeNotifier {
     // Hints are held apart from the conversations blob too; drop any belonging to
     // a chat that is no longer here.
     _pruneResponseHints();
+    final texting = await _storage.loadTextingPrefs();
+    // A Playground chat isn't in the main list, even when its session exists.
+    late final chatIds = _conversations.map((chat) => chat.id).toSet();
+    _textingPrefs = texting.retainingChats(
+      (id) => id.startsWith(kHostedChatPrefix) || chatIds.contains(id),
+    );
+    if (!identical(texting, _textingPrefs) && _writable) {
+      await _storage.saveTextingPrefs(_textingPrefs);
+    }
     _activeId = await _storage.loadActiveId();
     // The persona new chats default to. A card the user deleted between runs
     // leaves a dangling id, which would resolve to nobody — drop it so the
@@ -2444,7 +2471,9 @@ class AppState extends ChangeNotifier {
   /// Re-reads every store entry into memory. A restore writes the store from
   /// underneath the running app, so this is how the screens catch up.
   Future<void> reloadFromStore() async {
+    _textingReplyRun = null;
     try {
+      if (_btwPendingWrites > 0) await _btwSaves;
       await _load();
     } catch (error) {
       _fail('Saved data could not be re-read after a restore: $error');
@@ -4227,6 +4256,33 @@ class AppState extends ChangeNotifier {
       if (c.summary != null) c,
   ];
 
+  // --- Texting mode --------------------------------------------------------
+
+  TextingPrefs _textingPrefs = const TextingPrefs();
+  TextingPrefs get textingPrefs => _textingPrefs;
+
+  bool textingModeFor(String conversationId) =>
+      _textingPrefs.enabledFor(conversationId);
+
+  Future<void> setTextingMode(String id, bool enabled) {
+    return _updateTextingPrefs(_textingPrefs.withMode(id, enabled));
+  }
+
+  Future<void> setTextingDelayRange(int minMs, int maxMs) =>
+      _updateTextingPrefs(_textingPrefs.withRange(minMs, maxMs));
+
+  Future<void> _updateTextingPrefs(TextingPrefs next, {bool notify = true}) {
+    if (identical(next, _textingPrefs) || _btwRestoring) {
+      return Future<void>.value();
+    }
+    _textingPrefs = next;
+    // Share the restore-aware queue used by other chat preferences: a slower
+    // write mustn't put an old range back, even across a backup restore.
+    final saved = _queueBtwSave(() => _storage.saveTextingPrefs(next));
+    if (notify) notifyListeners();
+    return saved;
+  }
+
   // --- Response hint --------------------------------------------------------
   //
   // A hint is guidance for the reply about to be written, not part of the
@@ -5333,6 +5389,9 @@ class AppState extends ChangeNotifier {
   Future<void> restartConversation() async {
     if (_streaming) stop();
     final conversation = active;
+    if (identical(_textingReplyRun?.conversation, conversation)) {
+      _textingReplyRun = null;
+    }
     conversation.messages.clear();
     // A character thread keeps its identity and re-seeds the greetings; a plain
     // thread resets to an untitled one.
@@ -5355,11 +5414,16 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> deleteConversation(String id) async {
+    if (_textingReplyRun?.conversation.id == id) _textingReplyRun = null;
     if (id == active.id && _streaming) stop();
     // A title being generated for the chat being deleted is cancelled with it,
     // the way a side thread's pending title is.
     _titleRuns.remove(id)?.cancel();
     await _deleteBtwThreadsFor(id);
+    final textingSave = _updateTextingPrefs(
+      _textingPrefs.withMode(id, false),
+      notify: false,
+    );
     final host = _host;
     if (host != null && _hostedChat(host, id) != null) {
       // A hosted chat goes from its host, and the host always has one to show.
@@ -5376,6 +5440,7 @@ class AppState extends ChangeNotifier {
       }
       notifyListeners();
       if (_writable) host.save();
+      await textingSave;
       return;
     }
     _conversations.removeWhere((c) => c.id == id);
@@ -5386,7 +5451,7 @@ class AppState extends ChangeNotifier {
       unawaited(saveResponseHints());
     }
     notifyListeners();
-    await _saveConversations();
+    await Future.wait([_saveConversations(), textingSave]);
   }
 
   /// Files imported threads at the top of the list, newest first, persisting
@@ -5487,6 +5552,9 @@ class AppState extends ChangeNotifier {
     if (conversation.isGroup) {
       final responder = groupAutoResponder(conversation);
       if (responder == null) {
+        // No generation follows this send. End the preceding reply's delivery
+        // before the new user message becomes visible.
+        _textingReplyRun = null;
         conversation.updatedAt = DateTime.now();
         _moveToTop(conversation);
         notifyListeners();
@@ -5572,6 +5640,7 @@ class AppState extends ChangeNotifier {
     final blocked = blockingBudget(base, base.model);
     if (blocked != null) throw ChatApiException(describeBudgetBlock(blocked));
 
+    _textingReplyRun = null;
     _streaming = true;
     _writingForUser = true;
     _stopRequested = false;
@@ -5860,6 +5929,7 @@ class AppState extends ChangeNotifier {
     final blocked = blockingBudget(base, base.model);
     if (blocked != null) throw ChatApiException(describeBudgetBlock(blocked));
 
+    _textingReplyRun = null;
     _streaming = true;
     _stopRequested = false;
     JankLogger.instance.activity('streaming');
@@ -6353,6 +6423,40 @@ class AppState extends ChangeNotifier {
   /// still reads as text being typed.
   static const int _streamPaintMs = 50;
 
+  TextingReplyRun? _textingReplyRun;
+  TextingReplyRun? get textingReplyRun => _textingReplyRun;
+
+  void _beginTextingReply(
+    Conversation c,
+    int target, {
+    required bool continuing,
+  }) {
+    _textingReplyRun = !continuing && textingModeFor(c.id)
+        ? TextingReplyRun(conversation: c, target: target, token: Object())
+        : null;
+  }
+
+  /// Called only after a successful final output rewrite, still before the
+  /// notification. Neither network streaming nor saving waits for delivery.
+  void _completeTextingReply() {
+    final run = _textingReplyRun;
+    if (run == null) return;
+    final messages = run.conversation.messages;
+    _textingReplyRun = null;
+    if (_stopRequested || run.target >= messages.length) return;
+    final message = messages[run.target];
+    if (message.error || message.content.trim().isEmpty) return;
+    final marked = messages[run.target] = message.copyWith(texting: true);
+    if (textingModeFor(run.conversation.id)) {
+      _textingReplyRun = TextingReplyRun(
+        conversation: run.conversation,
+        target: run.target,
+        token: run.token,
+        completed: marked.active,
+      );
+    }
+  }
+
   /// Streams an assistant reply into [conversation], whose messages already end
   /// with the user's latest turn (this does NOT append the user message). Shared
   /// by [send] and [regenerateMessage].
@@ -6382,6 +6486,7 @@ class AppState extends ChangeNotifier {
     bool nudgeNewReply = false,
     Character? responder,
   }) async {
+    _textingReplyRun = null;
     if (chatToolConfigFor(conversation).enabled ||
         chatToolProjection(
           conversation,
@@ -6436,6 +6541,7 @@ class AppState extends ChangeNotifier {
     }
     // What a continuation is extending: kept aside so every write below is
     // "everything that was already there, plus what has arrived since".
+    _beginTextingReply(conversation, target, continuing: continueAt != null);
     final existing = continueAt == null ? null : conversation.messages[target];
     final prefix = existing?.content ?? '';
     final prefixReasoning = existing?.reasoning ?? '';
@@ -6592,8 +6698,10 @@ class AppState extends ChangeNotifier {
           ),
           thinkingMs: thinkingMs,
         );
+        _completeTextingReply();
       }
     } on ChatApiException catch (e) {
+      _textingReplyRun = null;
       if (_stopRequested) {
         // Fold in anything the last paint left behind, so stopping keeps every
         // word that actually arrived rather than the last painted batch.
@@ -6654,6 +6762,7 @@ class AppState extends ChangeNotifier {
         }
       }
     } finally {
+      if (_textingReplyRun?.completed == null) _textingReplyRun = null;
       _streaming = false;
       _stopRequested = false;
       JankLogger.instance.activity('idle');
@@ -6916,18 +7025,23 @@ class AppState extends ChangeNotifier {
       _hintsDirty = true;
       unawaited(saveResponseHints());
     }
+    final textingSave = _updateTextingPrefs(
+      _textingPrefs.withMode(fork.id, textingModeFor(source.id)),
+      notify: false,
+    );
     if (host != null) {
       // A branch of a hosted chat stays with its host, as a chat of its own.
       host.adopt(fork);
       if (identical(host, _host)) _hostedId = fork.id;
       notifyListeners();
       if (_writable) host.save();
+      await textingSave;
       return fork.id;
     }
     _conversations.insert(0, fork);
     _activeId = fork.id;
     notifyListeners();
-    await _saveActiveId(fork.id);
+    await Future.wait([_saveActiveId(fork.id), textingSave]);
     await _saveConversations();
     return fork.id;
   }
@@ -8130,6 +8244,7 @@ class AppState extends ChangeNotifier {
   void stop() {
     if (!_streaming) return;
     _stopRequested = true;
+    _textingReplyRun = null;
     _client.cancel();
     _cancelChatToolRun?.call();
     if (_chatToolClient != null) {

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -41,6 +42,7 @@ class MessageBubble extends StatelessWidget {
     this.character,
     this.userPersona,
     this.pending = false,
+    this.textingVisibleLines,
     this.interactive = false,
     this.onAvatarDrag,
     this.onAvatarResize,
@@ -64,7 +66,7 @@ class MessageBubble extends StatelessWidget {
     this.onEditCancel,
     this.displayTransform,
     this.belowContent,
-  });
+  }) : assert(textingVisibleLines == null || textingVisibleLines >= 0);
 
   final ChatMessage message;
   final ChatInterface ui;
@@ -87,6 +89,11 @@ class MessageBubble extends StatelessWidget {
   final Character? userPersona;
 
   final bool pending;
+
+  /// Non-null only while the caller is delivering this reply: show that many
+  /// displayed lines, followed by typing dots. Zero shows only the dots, even
+  /// if an unmarked draft already contains streamed text or tool results.
+  final int? textingVisibleLines;
 
   final bool interactive;
   final ValueChanged<Offset>? onAvatarDrag;
@@ -167,14 +174,20 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback? onEditCancel;
 
   /// Whether this turn is drawing an editor rather than its text.
-  bool get _isEditing => editing && editController != null;
+  bool get _isEditing =>
+      textingVisibleLines == null && editing && editController != null;
 
   /// The message text with the identity macros resolved for display, so a
   /// greeting stored as "Hello {{user}}, I am {{char}}" shows the live names —
   /// and updates the instant the user starts impersonating. Mirrors the
   /// prompt-build resolution ([Character.resolveMacros] with the same names) so
   /// the screen and the model always agree on who "{{user}}" is.
-  String get _displayContent {
+  static String displayedText(
+    ChatMessage message, {
+    Character? character,
+    Character? userPersona,
+    String Function(String text, {required bool isUser})? displayTransform,
+  }) {
     final resolved = Character.resolveMacros(
       message.content,
       charName: character?.displayName ?? '',
@@ -184,6 +197,20 @@ class MessageBubble extends StatelessWidget {
     if (transform == null) return resolved;
     return transform(resolved, isUser: message.isUser);
   }
+
+  String get _displayContent => displayedText(
+    message,
+    character: character,
+    userPersona: userPersona,
+    displayTransform: displayTransform,
+  );
+
+  /// Each nonblank displayed line is one arrival. Keep its indentation; trim
+  /// only to decide whether to omit it. The caller counts these same lines.
+  static List<String> textingLines(String displayed) => [
+    for (final line in LineSplitter.split(displayed))
+      if (line.trim().isNotEmpty) line,
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -235,8 +262,10 @@ class MessageBubble extends StatelessWidget {
         isUser ? instagramOutgoingColors : null,
       ),
     };
-    final error = message.error;
-    final showCaret = pending && !error && message.content.isEmpty;
+    final live = textingVisibleLines != null;
+    final texting = live || (!_isEditing && message.active.texting);
+    final error = !live && message.error;
+    final showCaret = !texting && pending && !error && message.content.isEmpty;
     final bubbleColor = error
         ? scheme.errorContainer
         : background == null
@@ -248,7 +277,7 @@ class MessageBubble extends StatelessWidget {
         ? ink
         : Color(foreground);
     final messengerReady =
-        messenger && !interactive && !editing && !pending;
+        messenger && !interactive && !editing && !live && !pending;
     Widget bubble(
       Widget child, {
       bool continuation = false,
@@ -277,7 +306,7 @@ class MessageBubble extends StatelessWidget {
     // The turn's text, with the swipe control tucked under it when this turn
     // holds more than one alternative.
     Widget content({Widget? leading}) {
-      final displayed = _displayContent;
+      final displayed = textingVisibleLines == 0 ? '' : _displayContent;
       final text = _text(
         scheme,
         textColor,
@@ -290,18 +319,25 @@ class MessageBubble extends StatelessWidget {
                 onSwipe == null &&
                 onSwipeRegenerate == null),
         displayed: displayed,
+        texting: texting,
+        frame: bubble,
+        alignment: crossAxis,
         leading: leading,
       );
+      final split = texting;
       // Pictures sit above the words, the way every messaging app draws them —
       // and a picture sent with nothing typed is the whole message.
       final Widget body;
-      if (!message.hasImages) {
+      if (live || !message.hasImages) {
         body = text;
       } else {
         body = Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: crossAxis,
           children: [
+            if (messenger && split)
+              bubble(_attachments(context, skin))
+            else
               _attachments(context, skin),
             if (showCaret ||
                 message.content.isNotEmpty ||
@@ -312,9 +348,9 @@ class MessageBubble extends StatelessWidget {
           ],
         );
       }
-      Widget framed(Widget child) => bubble(child);
+      Widget framed(Widget child) => split ? child : bubble(child);
       final showSwipes = !messenger && message.hasSwipes;
-      if ((!showSwipes && belowContent == null)) {
+      if (live || (!showSwipes && belowContent == null)) {
         return framed(body);
       }
       return framed(
@@ -374,7 +410,7 @@ class MessageBubble extends StatelessWidget {
     // wherever the reader has put that slot.
     final actionsBar = _isEditing
         ? _editBar(context, isUser)
-        : showCaret
+        : live || showCaret
         ? null
         : _actionsBar(context, isUser);
     var placement = ui.actionBarPlacement;
@@ -418,7 +454,7 @@ class MessageBubble extends StatelessWidget {
     // The model's thinking, when this turn has any: a collapsed bar directly
     // above the reply, so it reads as belonging to this message and never
     // displaces the answer.
-    final Widget? thinking = message.hasReasoning
+    final Widget? thinking = !live && message.hasReasoning
         ? ThinkingBlock(
             reasoning: message.reasoning,
             thinkingMs: message.thinkingMs,
@@ -618,13 +654,13 @@ class MessageBubble extends StatelessWidget {
       side,
       GestureDetector(
         // Leave long presses in the editor to its text-selection handles.
-        onLongPress: _isEditing
+        onLongPress: live || _isEditing
             ? null
             : (onLongPress ??
                   (message.content.isEmpty
                       ? null
                       : () => _copy(context, _displayContent))),
-        child: _swipeGestures(outer),
+        child: live ? outer : _swipeGestures(outer),
       ),
     );
   }
@@ -1133,7 +1169,10 @@ class MessageBubble extends StatelessWidget {
     bool showCaret, {
     required bool typing,
     required bool selectable,
+    required bool texting,
     required String displayed,
+    required Widget Function(Widget, {bool continuation, bool typing}) frame,
+    required CrossAxisAlignment alignment,
     Widget? leading,
   }) {
     if (showCaret) {
@@ -1165,7 +1204,42 @@ class MessageBubble extends StatelessWidget {
     // font, size and colour, inside the same bubble. Nothing around them changes.
     if (_isEditing) return _editor(style, color, leading: leading);
 
-    return _formatted(content, scheme, color, style, selectable: selectable, leading: leading);
+    Widget format(String text, {Widget? leading}) => _formatted(
+      text,
+      scheme,
+      color,
+      style,
+      selectable: selectable,
+      leading: leading,
+    );
+    if (!texting) return format(content, leading: leading);
+
+    Widget stack(List<Widget> parts) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: alignment,
+      spacing: 4,
+      children: parts,
+    );
+
+    final frames = <Widget>[];
+    if (texting) {
+      final lines = textingLines(displayed);
+      final visible = textingVisibleLines;
+      for (final line in lines.take(visible ?? lines.length)) {
+        final body = format(line);
+        frames.add(frame(body, continuation: frames.isNotEmpty));
+      }
+      if (visible != null) {
+        frames.add(
+          frame(
+            _TypingDots(color),
+            continuation: frames.isNotEmpty,
+            typing: true,
+          ),
+        );
+      }
+    }
+    return _beside(stack(frames), leading);
   }
 
   Widget _beside(Widget body, Widget? leading) => leading == null

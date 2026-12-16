@@ -24,6 +24,7 @@ import '../models/provider.dart';
 import '../models/regex_rule.dart';
 import '../models/scenario.dart';
 import '../models/settings.dart';
+import '../models/texting_prefs.dart';
 import '../models/view_prefs.dart';
 import 'image_ratio_cache.dart';
 import 'tokenizer.dart';
@@ -74,6 +75,7 @@ class Storage {
   static const _studioConfigKey = 'studioConfig';
   static const _summaryFoldsKey = 'summaryFolds';
   static const _responseHintsKey = 'responseHints';
+  static const _textingPrefsKey = 'textingPrefs';
   static const _backupPrefsKey = 'backupPrefs';
   static const _backupsKey = 'backups';
   static const _imageRatiosKey = 'imageRatios';
@@ -592,6 +594,21 @@ class Storage {
       jsonEncode(folds.map((id, ids) => MapEntry(id, ids.toList()))),
     );
   }
+
+  Future<TextingPrefs> loadTextingPrefs() async {
+    final raw = (await _prefs).get(_textingPrefsKey);
+    if (raw is String) {
+      try {
+        return TextingPrefs.fromJson(jsonDecode(raw));
+      } on FormatException {
+        // An unreadable presentation preference needn't block startup.
+      }
+    }
+    return const TextingPrefs();
+  }
+
+  Future<void> saveTextingPrefs(TextingPrefs prefs) async =>
+      (await _prefs).setString(_textingPrefsKey, jsonEncode(prefs.toJson()));
 
   /// Each chat's response hint, as `{conversationId: hint}`.
   ///

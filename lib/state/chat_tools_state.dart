@@ -680,6 +680,7 @@ extension ChatToolsState on AppState {
       );
       target = c.messages.length - 1;
     }
+    _beginTextingReply(c, target, continuing: continueAt != null);
     _streaming = true;
     _stopRequested = false;
     _moveToTop(c);
@@ -736,6 +737,9 @@ extension ChatToolsState on AppState {
     _cancelChatToolRun = cancelRun;
     bool cancelled() => runCancelled;
     void publish(String status, {bool notify = true}) {
+      // Keep successful output masked until after the final regex rewrite.
+      // Failed/limited/cancelled runs instead show their ordinary immediate UI.
+      if (status != 'running' && status != 'completed') _textingReplyRun = null;
       final previous = c.messages[target].toolRun;
       final projectionChanged =
           previous?.id != run.id || previous?.effects.length != effects.length;
@@ -997,6 +1001,7 @@ extension ChatToolsState on AppState {
         conversation: c,
       );
       c.messages[target] = c.messages[target].copyWith(content: answer);
+      if (run.status == 'completed' && !cancelled()) _completeTextingReply();
     } catch (e) {
       publish(cancelled() ? 'cancelled' : 'failed');
       if (!cancelled()) {

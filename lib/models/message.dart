@@ -13,6 +13,7 @@ class MessageVariant {
     this.reasoning = '',
     this.thinkingMs,
     this.error = false,
+    this.texting = false,
     this.toolRun,
   });
 
@@ -27,6 +28,10 @@ class MessageVariant {
 
   /// Set when this variant holds a failure notice rather than model output.
   final bool error;
+
+  /// Present the lines as separate texts. The transcript and wire still carry
+  /// one complete turn; delivery progress is never persisted here.
+  final bool texting;
   final ChatToolRun? toolRun;
 
   MessageVariant copyWith({
@@ -34,6 +39,7 @@ class MessageVariant {
     String? reasoning,
     int? thinkingMs,
     bool? error,
+    bool? texting,
     ChatToolRun? toolRun,
     bool clearToolRun = false,
   }) => MessageVariant(
@@ -41,6 +47,7 @@ class MessageVariant {
     reasoning: reasoning ?? this.reasoning,
     thinkingMs: thinkingMs ?? this.thinkingMs,
     error: error ?? this.error,
+    texting: texting ?? this.texting,
     toolRun: clearToolRun ? null : (toolRun ?? this.toolRun),
   );
 
@@ -49,6 +56,7 @@ class MessageVariant {
     if (reasoning.isNotEmpty) 'reasoning': reasoning,
     if (thinkingMs != null) 'thinkingMs': thinkingMs,
     if (error) 'error': true,
+    if (texting) 'texting': true,
     if (toolRun != null) 'toolRun': toolRun!.toJson(),
   };
 
@@ -57,6 +65,7 @@ class MessageVariant {
     reasoning: json['reasoning'] as String? ?? '',
     thinkingMs: (json['thinkingMs'] as num?)?.toInt(),
     error: json['error'] as bool? ?? false,
+    texting: json['texting'] == true,
     toolRun: json['toolRun'] is Map
         ? ChatToolRun.fromJson(
             Map<String, dynamic>.from(json['toolRun'] as Map),
@@ -71,11 +80,12 @@ class MessageVariant {
       other.reasoning == reasoning &&
       other.thinkingMs == thinkingMs &&
       other.error == error &&
+      other.texting == texting &&
       other.toolRun == toolRun;
 
   @override
   int get hashCode =>
-      Object.hash(content, reasoning, thinkingMs, error, toolRun);
+      Object.hash(content, reasoning, thinkingMs, error, texting, toolRun);
 }
 
 /// A single turn in a conversation.
@@ -91,6 +101,7 @@ class ChatMessage {
     this.promptProtected = false,
     String content = '',
     bool error = false,
+    bool texting = false,
     String reasoning = '',
     int? thinkingMs,
     List<MessageVariant>? swipes,
@@ -110,6 +121,7 @@ class ChatMessage {
                    reasoning: reasoning,
                    thinkingMs: thinkingMs,
                    error: error,
+                   texting: texting,
                    toolRun: toolRun,
                  ),
                ]
@@ -172,6 +184,7 @@ class ChatMessage {
   ChatMessage copyWith({
     String? content,
     bool? error,
+    bool? texting,
     String? reasoning,
     int? thinkingMs,
     Object? speakerId = _unset,
@@ -183,6 +196,7 @@ class ChatMessage {
     final next = active.copyWith(
       content: content,
       error: error,
+      texting: texting,
       reasoning: reasoning,
       thinkingMs: thinkingMs,
       toolRun: toolRun,
@@ -260,6 +274,7 @@ class ChatMessage {
     'role': role,
     'content': content,
     if (error) 'error': true,
+    if (active.texting) 'texting': true,
     if (reasoning.isNotEmpty) 'reasoning': reasoning,
     if (thinkingMs != null) 'thinkingMs': thinkingMs,
     if (toolRun != null) 'toolRun': toolRun!.toJson(),
@@ -283,6 +298,7 @@ class ChatMessage {
       role: json['role'] as String? ?? 'assistant',
       content: json['content'] as String? ?? '',
       error: json['error'] as bool? ?? false,
+      texting: json['texting'] == true,
       reasoning: json['reasoning'] as String? ?? '',
       thinkingMs: (json['thinkingMs'] as num?)?.toInt(),
       toolRun: json['toolRun'] is Map

@@ -162,7 +162,9 @@ class SettingsScreen extends StatelessWidget {
       if (ui.responseHintEnabled) 'Response hints on',
       if (ui.groupChatsEnabled) 'Group chats on',
     ];
-    return parts.isEmpty ? 'Response hints, group chats' : parts.join(' · ');
+    return parts.isEmpty
+        ? 'Response hints, group chats, typing delay'
+        : parts.join(' · ');
   }
 
   static String _backupSummary(AppState state) {
@@ -450,6 +452,13 @@ const List<_SearchEntry> _searchIndex = [
     builder: _groupChatsPage,
   ),
   _SearchEntry(
+    title: 'Typing delay',
+    section: 'Chat behaviour',
+    icon: Icons.timer_outlined,
+    keywords: 'texting mode typing delay minimum maximum range seconds bubbles',
+    builder: _typingDelayPage,
+  ),
+  _SearchEntry(
     title: 'Response hint',
     section: 'Chat behaviour',
     icon: Icons.tips_and_updates_outlined,
@@ -570,6 +579,8 @@ Widget _chatColoursPage() =>
 Widget _chatTextPage() => const TextSpokePage();
 Widget _groupChatsPage() =>
     const ChatBehaviourPage(highlight: SettingAnchor.groupChats);
+Widget _typingDelayPage() =>
+    const ChatBehaviourPage(highlight: SettingAnchor.typingDelay);
 Widget _responseHintPage() =>
     const ChatBehaviourPage(highlight: SettingAnchor.responseHint);
 Widget _characterCreatorPage() =>

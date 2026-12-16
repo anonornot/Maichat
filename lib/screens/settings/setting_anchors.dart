@@ -26,6 +26,7 @@ enum SettingAnchor {
   chatColours,
   groupChats,
   responseHint,
+  typingDelay,
   composerStyle,
   composer,
   characterCreator,

@@ -34,6 +34,7 @@ import '../widgets/floating_images_layer.dart';
 import '../widgets/interface_preset_sheet.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/message_context_popup.dart';
+import '../widgets/texting_playback.dart';
 import '../widgets/message_info_sheet.dart';
 import '../models/appearance.dart';
 import '../widgets/message_markdown.dart';
@@ -252,6 +253,54 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// The conversation the counters above belong to; a switch resets them.
   String? _lastConvId;
+  final _texting = TextingPlayback();
+
+  /// Observe the actual generation, not changes in message count: regenerating
+  /// a swipe reuses its row. A completed run already present when the chat
+  /// opens is history, not a new arrival.
+  void _syncTexting(AppState state, Conversation conversation) {
+    final run = state.textingReplyRun;
+    final target = run?.target ?? -1;
+    final prefs = state.textingPrefs;
+    final here =
+        identical(run?.conversation, conversation) &&
+        target >= 0 &&
+        target < conversation.messages.length;
+    final completed = run?.completed;
+    _texting.sync(
+      token: run?.token,
+      skip:
+          !here ||
+          !state.textingModeFor(conversation.id) ||
+          _editingIndex == target ||
+          (ModalRoute.isCurrentOf(context) == false) ||
+          (completed != null &&
+              (_lastConvId != conversation.id ||
+                  !identical(completed, conversation.messages[target].active))),
+      hold: !_stick,
+      complete: completed != null,
+      minMs: prefs.minMs,
+      maxMs: prefs.maxMs,
+      countLines: () {
+        final message = conversation.messages[target];
+        final character = state.characterFor(
+          conversation,
+          conversation.characterId,
+        );
+        final speaker = conversation.isGroup && message.speakerId != null
+            ? state.characterFor(conversation, message.speakerId) ?? character
+            : character;
+        return MessageBubble.textingLines(
+          MessageBubble.displayedText(
+            message,
+            character: speaker,
+            userPersona: state.impersonationFor(conversation),
+            displayTransform: state.regexDisplayTransform(conversation),
+          ),
+        ).length;
+      },
+    );
+  }
 
   /// How far, in logical pixels, the thread must sit above its bottom before
   /// the jump-to-latest button appears.
@@ -340,6 +389,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void dispose() {
     _revealTimer?.cancel();
+    _texting.dispose();
     _scroll.removeListener(_onScroll);
     _composerFocus.removeListener(_onComposerFocus);
     _composerFocus.dispose();
@@ -871,6 +921,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // are away bumps the unread badge on the jump-to-latest button instead of
     // dragging them down. Reference-only: no setState — this all runs inside a
     // build already triggered by the state change that grew the thread.
+    _syncTexting(state, conversation);
     final count = conversation.messages.length;
     // An editor cannot outlive what it is editing: a chat switched away from, or a
     // turn deleted (or rolled back by a regenerate) out from under it, closes it.
@@ -1559,7 +1610,19 @@ class _ChatScreenState extends State<ChatScreen> {
         final firstInGroup = msgIndex == 0 || !sameSpeaker(msgIndex - 1);
         final lastInGroup = isLast || !sameSpeaker(msgIndex + 1);
         final popToken = _popTokens[msgIndex];
+        final textingRun = state.textingReplyRun;
+        final textingTarget =
+            identical(textingRun?.conversation, conversation) &&
+            textingRun?.target == msgIndex;
+        final receiving =
+            textingTarget &&
+            textingRun!.completed == null &&
+            state.textingModeFor(conversation.id);
+        final paced = textingTarget && _texting.visibleLines != null;
         final signature = <Object?>[
+          if (paced || receiving) textingRun!.token,
+          if (paced) _texting.visibleLines,
+          receiving,
           skin,
           isLast,
           firstInGroup,
@@ -1602,32 +1665,37 @@ class _ChatScreenState extends State<ChatScreen> {
             msgIndex < conversation.messages.length &&
             identical(conversation.messages[msgIndex], storedMessage);
 
-        final bubble = MessageBubble(
+        Widget buildTurn(int? visibleLines) {
+          final bubble = MessageBubble(
+            textingVisibleLines: visibleLines,
             firstInGroup: firstInGroup,
             lastInGroup: lastInGroup,
             popToken: popToken,
-          key: editing ? ValueKey('edit-${conversation.id}-$msgIndex') : null,
-          message: message,
-          ui: ui,
-          character: speaker,
-          userPersona: userSpeaker,
-          avatarOverride: avatarOverride,
-          userAvatarOverride: userAvatarOverride,
-          onAvatarTap: (isUser) =>
-              _openAvatar(state, conversation, isUser ? userSpeaker : speaker),
-          onImageTap: (at) => showPictureViewer(
-            context,
-            refs: [for (final image in message.visibleImages) image.ref],
-            index: at,
-          ),
-          pending: pending,
-          streaming: state.streaming,
-          editing: editing && !messenger,
-          editController: editing ? _edit : null,
-          onEditCancel: _stopEditing,
-          onEditSave: () => _saveEdit(state, conversation, msgIndex),
-          onAction: (action) =>
-              _runMessageAction(state, conversation, msgIndex, action),
+            key: editing ? ValueKey('edit-${conversation.id}-$msgIndex') : null,
+            message: message,
+            ui: ui,
+            character: speaker,
+            userPersona: userSpeaker,
+            avatarOverride: avatarOverride,
+            userAvatarOverride: userAvatarOverride,
+            onAvatarTap: (isUser) => _openAvatar(
+              state,
+              conversation,
+              isUser ? userSpeaker : speaker,
+            ),
+            onImageTap: (at) => showPictureViewer(
+              context,
+              refs: [for (final image in message.visibleImages) image.ref],
+              index: at,
+            ),
+            pending: pending,
+            streaming: state.streaming,
+            editing: editing && !messenger,
+            editController: editing ? _edit : null,
+            onEditCancel: _stopEditing,
+            onEditSave: () => _saveEdit(state, conversation, msgIndex),
+            onAction: (action) =>
+                _runMessageAction(state, conversation, msgIndex, action),
             onSwipe: (swipe) {
               if (!messenger || isCurrentTurn()) {
                 state.setSwipe(conversation.id, msgIndex, swipe);
@@ -1662,44 +1730,52 @@ class _ChatScreenState extends State<ChatScreen> {
                     isCurrentTurn,
                   )
                 : null,
-          onLongPress: message.content.isEmpty
-              ? null
-              : () => _showMessageActions(state, conversation, msgIndex),
-          displayTransform: regexDisplay,
-          belowContent:
-              toolConfig.trackerPlacement == 'message' &&
-                  (message.toolRun?.effects.any(
-                        (effect) =>
-                            effect.key.startsWith('tracker:') &&
-                            effect.after != null,
-                      ) ??
-                      false)
-              ? ChatTrackerPanel.fromRun(message.toolRun!)
-              : null,
-        );
-        // The user chose to keep the transcript clean: the run happened and is
-        // inspectable in View prompt, but nothing is drawn under the bubble.
-        final hideToolUi = toolConfig.hideToolCallsInChat;
-        final decorated = message.toolRun == null || hideToolUi
-            ? bubble
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  bubble,
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                    child: ChatToolResults(
-                      run: message.toolRun!,
-                      hiddenTools: hiddenTools,
-                      stale: toolProjection.staleRuns.contains(
-                        message.toolRun!.id,
+            onLongPress: message.content.isEmpty
+                ? null
+                : () => _showMessageActions(state, conversation, msgIndex),
+            displayTransform: regexDisplay,
+            belowContent:
+                toolConfig.trackerPlacement == 'message' &&
+                    (message.toolRun?.effects.any(
+                          (effect) =>
+                              effect.key.startsWith('tracker:') &&
+                              effect.after != null,
+                        ) ??
+                        false)
+                ? ChatTrackerPanel.fromRun(message.toolRun!)
+                : null,
+          );
+          // The user chose to keep the transcript clean: the run happened and is
+          // inspectable in View prompt, but nothing is drawn under the bubble.
+          final hideToolUi = toolConfig.hideToolCallsInChat;
+          return message.toolRun == null || hideToolUi || visibleLines != null
+              ? bubble
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    bubble,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: ChatToolResults(
+                        run: message.toolRun!,
+                        hiddenTools: hiddenTools,
+                        stale: toolProjection.staleRuns.contains(
+                          message.toolRun!.id,
+                        ),
+                        showTrackers: false,
                       ),
-                      showTrackers: false,
                     ),
-                  ),
-                ],
-              );
+                  ],
+                );
+        }
+
+        final decorated = paced
+            ? ListenableBuilder(
+                listenable: _texting,
+                builder: (_, _) => buildTurn(_texting.visibleLines),
+              )
+            : buildTurn(receiving ? 0 : null);
         if (editing) return KeyedSubtree(key: _editedRow, child: decorated);
         if (_bubbles.length >= _bubbleCacheMax) _bubbles.clear();
         _bubbles[msgIndex] = _CachedBubble(signature, decorated);
@@ -2140,6 +2216,7 @@ class _ChatScreenState extends State<ChatScreen> {
       return _messengerEditor(state, conversation, editIndex);
     }
     final groupEnabled = state.groupChatsEnabled;
+    final texting = state.textingModeFor(conversation.id);
     final ui = state.interfaceFor(conversation);
     // Live markdown formatting is only wired into the expressive composer, and
     // only when both it and markdown rendering are switched on. Rebuilt every
@@ -2347,6 +2424,24 @@ class _ChatScreenState extends State<ChatScreen> {
                               // anchored to the ⋯ button, so growing it leftwards
                               // leaves every symbol that was already here exactly
                               // where the thumb learned to find it.
+                              IconButton(
+                                key: const Key('composer-texting-button'),
+                                tooltip: 'Texting mode',
+                                isSelected: texting,
+                                selectedIcon: const Icon(Icons.forum),
+                                icon: const Icon(Icons.forum_outlined),
+                                onPressed: () {
+                                  state.setTextingMode(
+                                    conversation.id,
+                                    !texting,
+                                  );
+                                  _toast(
+                                    texting
+                                        ? 'Texting mode off for this chat'
+                                        : 'Texting mode on for this chat',
+                                  );
+                                },
+                              ),
                               if (state.responseHintEnabled)
                                 IconButton(
                                   key: const Key('composer-hint-button'),
