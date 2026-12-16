@@ -19,6 +19,7 @@ import 'character_avatar.dart';
 import 'message_html.dart';
 import 'message_markdown.dart';
 import 'smooth_image.dart';
+import 'picture_viewer.dart';
 import 'thinking_block.dart';
 import 'messenger_bubble_colors.dart';
 import 'wa_bubble_shape.dart';
@@ -301,7 +302,7 @@ class MessageBubble extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: crossAxis,
           children: [
-              _attachments(context),
+              _attachments(context, skin),
             if (showCaret ||
                 message.content.isNotEmpty ||
                 (messenger && _isEditing)) ...[
@@ -1296,7 +1297,7 @@ class MessageBubble extends StatelessWidget {
   /// several become a row of squares, because a turn carrying five photographs
   /// full size would push the conversation off the screen. Either way a tap opens
   /// the picture full size, when the caller wired [onImageTap] up.
-  Widget _attachments(BuildContext context) {
+  Widget _attachments(BuildContext context, AppSkin skin) {
     final scheme = Theme.of(context).colorScheme;
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
     final single = message.visibleImages.length == 1;
@@ -1343,8 +1344,32 @@ class MessageBubble extends StatelessWidget {
       if (tap == null) return framed;
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => tap(index),
-        child: framed,
+        onTap: () {
+          if (skin == AppSkin.maichat) {
+            tap(index);
+            return;
+          }
+          final user = message.isUser;
+          showPictureViewer(
+            context,
+            refs: [for (final item in message.visibleImages) item.ref],
+            index: index,
+            messenger: skin,
+            flightGroup: context,
+            title: user
+                ? (userPersona?.displayName ??
+                      (ui.userName.trim().isEmpty ? 'You' : ui.userName.trim()))
+                : (character?.displayName ??
+                      message.speakerName ??
+                      'Assistant'),
+            portrait: user
+                ? userAvatarOverride ?? userPersona?.avatar
+                : avatarOverride ?? character?.avatar,
+          );
+        },
+        child: skin == AppSkin.maichat
+            ? framed
+            : Hero(tag: (context, index), child: framed),
       );
     }
 
