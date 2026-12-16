@@ -1032,6 +1032,7 @@ class MessageBubble extends StatelessWidget {
     final field = IntrinsicWidth(
       child: TextField(
         key: const Key('message-editor'),
+        autofocus: true,
         controller: editController,
         style: style,
         cursorColor: color,

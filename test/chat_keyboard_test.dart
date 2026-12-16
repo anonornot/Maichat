@@ -7,6 +7,7 @@ import 'package:maichat/models/provider.dart';
 import 'package:maichat/screens/chat_screen.dart';
 import 'package:maichat/services/chat_client.dart';
 import 'package:maichat/state/app_state.dart';
+import 'package:maichat/widgets/message_bubble.dart';
 import 'package:provider/provider.dart' hide Provider;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -175,82 +176,140 @@ void main() {
     );
   });
 
-  /// The expressive composer floats over a **static** thread, so the keyboard
-  /// must lift *only the box* — the conversation, its floating pictures and its
-  /// avatars stay pinned exactly where they were. Sliding the whole screen (as the
-  /// legacy path does) is what the round-3 report called out: the thread must not
-  /// move at all, and only the composer rides up to sit on the keyboard.
-  testWidgets('the expressive keyboard lifts only the composer, never the thread', (
-    tester,
-  ) async {
-    final state = await boot();
-    // Default is the expressive composer, but pin it so the intent is on the page.
-    await state.updateChatInterface(
-      state.chatInterface.copyWith(composerStyle: ComposerStyle.expressive),
-    );
-    final dpr = tester.view.devicePixelRatio;
-    tester.view.padding = FakeViewPadding(bottom: 32 * dpr, top: 24 * dpr);
-    tester.view.viewPadding = FakeViewPadding(bottom: 32 * dpr, top: 24 * dpr);
-    addTearDown(tester.view.reset);
+  {
+    testWidgets(
+      'the expressive keyboard lifts the thread and composer together',
+      (tester) async {
+        final state = await boot();
+        // Default is the expressive composer, but pin it so the intent is on the page.
+        await state.updateChatInterface(
+          state.chatInterface.copyWith(composerStyle: ComposerStyle.expressive),
+        );
+        final dpr = tester.view.devicePixelRatio;
+        tester.view.padding = FakeViewPadding(bottom: 32 * dpr, top: 24 * dpr);
+        tester.view.viewPadding = FakeViewPadding(
+          bottom: 32 * dpr,
+          top: 24 * dpr,
+        );
+        addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-      ChangeNotifierProvider<AppState>.value(
-        value: state,
-        child: const MaterialApp(home: ChatScreen()),
-      ),
-    );
-    await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AppState>.value(
+            value: state,
+            child: const MaterialApp(home: ChatScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-    final thread = find.byType(ListView);
-    final composerField = find.byKey(const Key('composer-field'));
-    final threadHeight = tester.getSize(thread).height;
-    final threadTop = tester.getTopLeft(thread).dy;
-    // A message bubble that must not budge — the reader's eye is on the words, not
-    // on the ListView's own rectangle.
-    final bubbleTop = tester.getTopLeft(find.text('Gulls, mostly.')).dy;
-    final offset = tester.widget<ListView>(thread).controller!.position.pixels;
-    final composerBottom = tester.getBottomLeft(composerField).dy;
+        final thread = find.byType(ListView);
+        final composerField = find.byKey(const Key('composer-field'));
+        final threadHeight = tester.getSize(thread).height;
+        final threadTop = tester.getTopLeft(thread).dy;
+        final bubbleTop = tester.getTopLeft(find.text('Gulls, mostly.')).dy;
+        final offset = tester
+            .widget<ListView>(thread)
+            .controller!
+            .position
+            .pixels;
+        final composerBottom = tester.getBottomLeft(composerField).dy;
 
-    tester.view.viewInsets = FakeViewPadding(bottom: 300 * dpr);
-    tester.view.padding = FakeViewPadding(top: 24 * dpr);
-    await tester.pump();
+        tester.view.viewInsets = FakeViewPadding(bottom: 300 * dpr);
+        tester.view.padding = FakeViewPadding(top: 24 * dpr);
+        await tester.pump();
 
-    // The thread did not move: same size, same position, same reader, same words
-    // in the same place. Nothing but the composer stirred.
-    expect(
-      tester.getSize(thread).height,
-      threadHeight,
-      reason: 'the thread was resized by the keyboard',
-    );
-    expect(
-      tester.getTopLeft(thread).dy,
-      moreOrLessEquals(threadTop, epsilon: 0.5),
-      reason: 'the keyboard slid the whole thread up',
-    );
-    expect(
-      tester.getTopLeft(find.text('Gulls, mostly.')).dy,
-      moreOrLessEquals(bubbleTop, epsilon: 0.5),
-      reason: 'a message moved when only the composer should have',
-    );
-    expect(
-      tester.widget<ListView>(thread).controller!.position.pixels,
-      offset,
-      reason: 'the keyboard moved the reader',
-    );
+        expect(
+          tester.getSize(thread).height,
+          threadHeight,
+          reason: 'the thread was resized by the keyboard',
+        );
+        expect(
+          tester.getTopLeft(thread).dy,
+          moreOrLessEquals(threadTop - 268, epsilon: 0.5),
+          reason: 'the thread must follow the composer',
+        );
+        expect(
+          tester.getTopLeft(find.text('Gulls, mostly.')).dy,
+          moreOrLessEquals(bubbleTop - 268, epsilon: 0.5),
+          reason: 'the message must travel with the thread',
+        );
+        expect(
+          tester.widget<ListView>(thread).controller!.position.pixels,
+          offset,
+          reason: 'the keyboard moved the reader',
+        );
 
-    // The composer alone rode up, by the keyboard's height less the nav bar it
-    // covers, to sit on the keyboard rather than under it.
-    final lift = composerBottom - tester.getBottomLeft(composerField).dy;
-    expect(
-      lift,
-      moreOrLessEquals(300 - 32, epsilon: 0.5),
-      reason: 'the composer did not lift clear of the keyboard',
+        // The composer rode up, by the keyboard's height less the nav bar it
+        // covers, to sit on the keyboard rather than under it.
+        final lift = composerBottom - tester.getBottomLeft(composerField).dy;
+        expect(
+          lift,
+          moreOrLessEquals(300 - 32, epsilon: 0.5),
+          reason: 'the composer did not lift clear of the keyboard',
+        );
+        expect(
+          tester.getBottomLeft(composerField).dy,
+          lessThanOrEqualTo(tester.view.physicalSize.height / dpr - 300 + 0.5),
+        );
+      },
     );
-    expect(
-      tester.getBottomLeft(composerField).dy,
-      lessThanOrEqualTo(tester.view.physicalSize.height / dpr - 300 + 0.5),
-    );
-  });
+  }
+
+  {
+    testWidgets('edited turn clears the pinned header after IME lift', (
+      tester,
+    ) async {
+      final state = await boot();
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(412, 800);
+      addTearDown(tester.view.reset);
+      state.active.messages.addAll(
+        List.generate(
+          40,
+          (i) => ChatMessage(role: 'assistant', content: 'Turn $i'),
+        ),
+      );
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: state,
+          child: const MaterialApp(home: ChatScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final selected =
+          find.byType(MessageBubble).evaluate().firstWhere((e) {
+                final box = e.renderObject! as RenderBox;
+                final y = box.localToGlobal(Offset.zero).dy;
+                return y > 100 && y < 240;
+              }).widget
+              as MessageBubble;
+      selected.onAction!(MessageAction.edit);
+      await tester.pump();
+      final editor = find.byKey(const Key('message-editor'));
+      expect(editor, findsOneWidget);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      final turn = find.byWidgetPredicate(
+        (w) => w is MessageBubble && identical(w.message, selected.message),
+      );
+      expect(tester.getTopLeft(turn).dy, greaterThanOrEqualTo(56));
+      expect(
+        tester.getBottomLeft(turn).dy,
+        lessThan(
+          tester
+              .getTopLeft(
+                find.byKey(
+                  Key(
+                    'composer-field',
+                  ),
+                ),
+              )
+              .dy,
+        ),
+      );
+    });
+  }
 
   testWidgets('closing the drawer does not restore the composer keyboard', (
     tester,

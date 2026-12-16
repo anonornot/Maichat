@@ -171,6 +171,41 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// The index of the message currently being edited in place, or null.
   int? _editingIndex;
+  final _editedRow = GlobalKey();
+  final _composerSurface = GlobalKey();
+  Timer? _revealTimer;
+
+  // Wait for the IME to settle. Ordinary keyboard animation never touches
+  // the list's offset; only an explicitly edited turn needs a correction.
+  void _scheduleEditorReveal() {
+    _revealTimer?.cancel();
+    _revealTimer = Timer(const Duration(milliseconds: 70), () {
+      if (!mounted || _editingIndex == null || !_scroll.hasClients) return;
+      final pos = _scroll.position;
+      if (pos.isScrollingNotifier.value) return;
+      final row = _editedRow.currentContext?.findRenderObject() as RenderBox?;
+      final dock =
+          _composerSurface.currentContext?.findRenderObject() as RenderBox?;
+      final body = context.findRenderObject() as RenderBox?;
+      if (row == null || dock == null || body == null) return;
+      final top =
+          body.localToGlobal(Offset.zero).dy +
+          MediaQuery.viewPaddingOf(context).top +
+          60;
+      final bottom = dock.localToGlobal(Offset.zero).dy - 4;
+      if (bottom <= top) return;
+      final y = row.localToGlobal(Offset.zero).dy;
+      final desired = y.clamp(
+        top,
+        (bottom - row.size.height).clamp(top, bottom),
+      );
+      final target = (pos.pixels + desired - y).clamp(
+        pos.minScrollExtent,
+        pos.maxScrollExtent,
+      );
+      if ((target - pos.pixels).abs() > 1) pos.jumpTo(target);
+    });
+  }
 
   /// The text of the turn being edited. One controller for the whole screen: only
   /// one turn is ever edited at a time, and a long-lived controller cannot be
@@ -287,6 +322,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _revealTimer?.cancel();
     _scroll.removeListener(_onScroll);
     _composerFocus.removeListener(_onComposerFocus);
     _composerFocus.dispose();
@@ -901,15 +937,10 @@ class _ChatScreenState extends State<ChatScreen> {
     final hosted = widget.host != null;
     final chat = Stack(
       children: [
-        // The legacy send bar is furniture at the foot of the chat, so the
-        // whole column slides as one to clear the keyboard. The expressive
-        // composer floats over a static thread and lifts on its own — see
-        // [_chatBody] — so it must not be wrapped in the slide.
-        if (floatingComposer)
-          _chatBody(state, conversation, ui, topInset, true)
-        else
-          _KeyboardShift(
-            child: _chatBody(state, conversation, ui, topInset, false),
+        _KeyboardShift(
+          editingIndex: _editingIndex,
+          onLift: _scheduleEditorReveal,
+          child: _chatBody(state, conversation, ui, topInset, floatingComposer),
           ),
         // The soft squares that float over the thread without boxing it in:
         // the menu on the left, and — unless it has been put away — the looks
@@ -1036,14 +1067,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// bottom padding (the composer's measured resting height) so the newest turn
   /// still comes to rest just above the dock rather than hidden behind it.
   ///
-  /// Crucially the keyboard does **not** slide this whole body the way it slides
-  /// the legacy column: the thread, its floating pictures and its avatars all hold
-  /// still, and only the composer rises to sit above the keyboard, wrapped in
-  /// [_ComposerKeyboardLift]. A reversed, bottom-anchored thread reads identically
-  /// whether or not it moves, so there is nothing to gain from dragging the whole
-  /// screen up — and everything to lose: it lurched the conversation on every
-  /// frame of the keyboard's rise. Lifting one small, already-boundaried layer is
-  /// a re-composite, not a screenful of relayout.
+  /// Both layouts lift as a single retained surface when the keyboard opens.
   Widget _chatBody(
     AppState state,
     Conversation conversation,
@@ -1135,6 +1159,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // panel only while it shows (the map is empty otherwise), so the field's own
     // keys are untouched the rest of the time.
     final composer = RepaintBoundary(
+      key: _composerSurface,
       child: ListenableBuilder(
         listenable: _slash,
         builder: (context, _) => CallbackShortcuts(
@@ -1155,40 +1180,21 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // Floating: the thread owns the whole body and the composer is laid over its
-    // bottom edge, so growth overlays the conversation instead of resizing it.
-    // This path applies the safe-area padding itself (there is no [_KeyboardShift]
-    // wrapping it) and reads only the *stable* viewPadding, so the thread never
-    // moves for the keyboard. The composer alone lifts, inside
-    // [_ComposerKeyboardLift], which reads the keyboard inset in its own build.
-    final view = MediaQuery.viewPaddingOf(context);
     return Stack(
       children: [
-        Positioned.fill(
-          child: Padding(
-            padding: EdgeInsets.only(
-              top: view.top,
-              left: view.left,
-              right: view.right,
-              bottom: view.bottom,
-            ),
-            child: RepaintBoundary(child: thread),
-          ),
-        ),
+        Positioned.fill(child: RepaintBoundary(child: thread)),
         Positioned(
-          left: view.left,
-          right: view.right,
-          bottom: view.bottom,
-          child: _ComposerKeyboardLift(
-            child: RepaintBoundary(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ?widget.host?.aboveComposer?.call(context),
-                  groupBar,
-                  composer,
-                ],
-              ),
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: RepaintBoundary(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ?widget.host?.aboveComposer?.call(context),
+                groupBar,
+                composer,
+              ],
             ),
           ),
         ),
@@ -1239,7 +1245,14 @@ class _ChatScreenState extends State<ChatScreen> {
       // the expressive composer, which floats over the thread rather than taking a
       // slot below it — room at the bottom so the newest turn rests clear of the
       // dock instead of behind it.
-      padding: EdgeInsets.fromLTRB(0, top + 56, 0, bottom),
+      padding: EdgeInsets.fromLTRB(
+        0,
+        top +
+            56 +
+            (_editingIndex == null ? 0 : MediaQuery.sizeOf(context).height),
+        0,
+        bottom,
+      ),
       itemCount: conversation.messages.length,
       itemBuilder: (context, index) {
         final msgIndex = conversation.messages.length - 1 - index;
@@ -1365,7 +1378,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ],
               );
-        if (editing) return decorated;
+        if (editing) return KeyedSubtree(key: _editedRow, child: decorated);
         if (_bubbles.length >= _bubbleCacheMax) _bubbles.clear();
         _bubbles[msgIndex] = _CachedBubble(signature, decorated);
         return decorated;
@@ -2401,35 +2414,23 @@ enum _DeleteScope {
 ///
 /// The keyboard covers the navigation bar on its way up, so the first
 /// `viewPadding.bottom` pixels of it cost the composer nothing.
-/// Lifts **only** the floating expressive composer clear of the soft keyboard.
-///
-/// The legacy [_KeyboardShift] slides the whole chat — thread, floats and send
-/// bar together — because its send bar is part of the column. The expressive
-/// composer instead floats over a full-height, static thread, so the thread,
-/// its floating pictures and its avatars must hold perfectly still while only the
-/// composer rises. This reads the keyboard inset in its own build (so nothing
-/// above it rebuilds mid-animation — the chat depends on the stable viewPadding
-/// alone) and translates its child, which is already a [RepaintBoundary]: the
-/// lift is one re-composited layer per frame, no relayout and no repaint of the
-/// conversation.
-class _ComposerKeyboardLift extends StatelessWidget {
-  const _ComposerKeyboardLift({required this.child});
+class _KeyboardShift extends StatefulWidget {
+  const _KeyboardShift({
+    required this.child,
+    required this.editingIndex,
+    required this.onLift,
+  });
 
+  final int? editingIndex;
+  final VoidCallback onLift;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final view = MediaQuery.viewPaddingOf(context);
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    final lift = (keyboard - view.bottom).clamp(0.0, double.infinity);
-    return Transform.translate(offset: Offset(0, -lift), child: child);
-  }
+  State<_KeyboardShift> createState() => _KeyboardShiftState();
 }
 
-class _KeyboardShift extends StatelessWidget {
-  const _KeyboardShift({required this.child});
-
-  final Widget child;
+class _KeyboardShiftState extends State<_KeyboardShift> {
+  (int?, double)? _previous;
 
   @override
   Widget build(BuildContext context) {
@@ -2439,6 +2440,9 @@ class _KeyboardShift extends StatelessWidget {
     final view = MediaQuery.viewPaddingOf(context);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final lift = (keyboard - view.bottom).clamp(0.0, double.infinity);
+    final current = (widget.editingIndex, lift);
+    if (_previous != current && widget.editingIndex != null) widget.onLift();
+    _previous = current;
     return Padding(
       padding: EdgeInsets.only(
         top: view.top,
@@ -2450,7 +2454,10 @@ class _KeyboardShift extends StatelessWidget {
       // than the layer it shares with the chat's background picture.
       child: RepaintBoundary(
         child: ClipRect(
-          child: Transform.translate(offset: Offset(0, -lift), child: child),
+          child: Transform.translate(
+            offset: Offset(0, -lift),
+            child: widget.child,
+          ),
         ),
       ),
     );
