@@ -789,7 +789,7 @@ class _HomeScreenState extends State<HomeScreen>
                   if (showSetup)
                     const Padding(
                       padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: _SetupBanner(),
+                      child: ProviderSetupBanner(),
                     ),
                   Expanded(
                     child: Padding(
@@ -1330,8 +1330,8 @@ class _PageDots extends StatelessWidget {
 }
 
 /// A quiet nudge while no provider can answer yet.
-class _SetupBanner extends StatelessWidget {
-  const _SetupBanner();
+class ProviderSetupBanner extends StatelessWidget {
+  const ProviderSetupBanner({super.key});
 
   @override
   Widget build(BuildContext context) {

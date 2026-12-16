@@ -588,12 +588,18 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Back to the landing Home screen (the first route).
   void _goHome() => Navigator.of(context).popUntil((route) => route.isFirst);
 
-  /// Home first, then open the full Chats list, so Back is predictable.
+  /// Capture the direct chat before returning to Home for predictable Back.
   void _goChats() {
+    final state = context.read<AppState>();
+    final chat = state.active;
+    final id = chat.isGroup ? null : chat.characterId;
+    final name = state.characterById(id)?.displayName ?? chat.characterName;
     _goHome();
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const ChatsScreen()));
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ChatsScreen(characterId: id, characterName: name),
+      ),
+    );
   }
 
   void _openQuickSettings() => showChatProviderSheet(context);

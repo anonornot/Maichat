@@ -16,6 +16,7 @@ import 'package:provider/provider.dart';
 import 'app_info.dart';
 import 'models/appearance.dart';
 import 'models/view_prefs.dart';
+import 'screens/contact_home.dart';
 import 'screens/home_screen.dart';
 import 'services/avatar_store.dart';
 import 'services/backup_store.dart';
@@ -114,7 +115,9 @@ class MaiChatApp extends StatelessWidget {
                 themeMode: _themeMode(appearance.mode),
                 theme: themes.light,
                 darkTheme: themes.dark,
-                home: const HomeScreen(),
+                home: state.viewPrefs.skin == AppSkin.maichat
+                    ? const HomeScreen()
+                    : const ContactHome(),
               );
             },
           );

@@ -79,21 +79,24 @@ class _ChatsScreenState extends State<ChatsScreen> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final filtered = widget.characterId == null;
+    final showAll = widget.characterId == null;
     final query = _query.trim().toLowerCase();
     // Brand-new, never-sent threads have nothing to show, so they stay out of
     // the list until they hold a message.
     final all = state.conversations
         .where((c) => !c.isEmpty)
-        .where((c) => filtered ? true : c.characterId == widget.characterId)
+        .where(
+          (c) => showAll || (!c.isGroup && c.characterId == widget.characterId),
+        )
         .toList();
     final chats = all.where((c) => _matches(c, query)).toList();
     final bottom = MediaQuery.paddingOf(context).bottom;
-    final title =
-        filtered ? 'Chats' : '${widget.characterName ?? 'Character'} chats';
+    final title = showAll
+        ? 'Chats'
+        : '${widget.characterName ?? 'Character'} chats';
 
     return Scaffold(
-      drawer: filtered ? const AppDrawer(selected: DrawerSection.chats) : null,
+      drawer: showAll ? const AppDrawer(selected: DrawerSection.chats) : null,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _newChat(context, state),
         icon: const Icon(Icons.add),
@@ -104,9 +107,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
           SliverAppBar.large(
             title: Row(
               children: [
-                Expanded(
-                  child: Text(title, overflow: TextOverflow.ellipsis),
-                ),
+                Expanded(child: Text(title, overflow: TextOverflow.ellipsis)),
                 _HeadlineAction(
                   tooltip: 'Import chat',
                   icon: Icons.upload_file_outlined,
@@ -147,24 +148,28 @@ class _ChatsScreenState extends State<ChatsScreen> {
   /// forked from it collapse into one entry, reached through the Chat Graph.
   /// Trees are formed after filtering, so a search still shows the branch that
   /// matched rather than hiding it under a parent that didn't.
-  List<Widget> _chatSlivers(BuildContext context, AppState state,
-      List<Conversation> chats, double bottom) {
+  List<Widget> _chatSlivers(
+    BuildContext context,
+    AppState state,
+    List<Conversation> chats,
+    double bottom,
+  ) {
     final trees = collapseForks(chats);
     final pinned = trees.where((t) => t.pinned).toList();
     final others = trees.where((t) => !t.pinned).toList();
 
     Widget card(ChatTreeEntry tree) => ChatCard(
-          conversation: tree.root,
-          tree: tree,
-          // Opening a tree resumes the branch it was left in, which is the chat
-          // the preview and timestamp already describe.
-          onTap: () => _openChat(context, state, tree.latest.id),
-          onDelete: () => _confirmDelete(context, state, tree),
-          onTogglePin: () => state.togglePinnedTree(tree.root.id),
-          onGraph: () => _openGraph(context, tree.root.id),
-          namingTitle: state.isNamingTitle(tree.latest.id),
-          onGenerateTitle: () => _generateTitle(context, state, tree.latest.id),
-        );
+      conversation: tree.root,
+      tree: tree,
+      // Opening a tree resumes the branch it was left in, which is the chat
+      // the preview and timestamp already describe.
+      onTap: () => _openChat(context, state, tree.latest.id),
+      onDelete: () => _confirmDelete(context, state, tree),
+      onTogglePin: () => state.togglePinnedTree(tree.root.id),
+      onGraph: () => _openGraph(context, tree.root.id),
+      namingTitle: state.isNamingTitle(tree.latest.id),
+      onGenerateTitle: () => _generateTitle(context, state, tree.latest.id),
+    );
 
     if (pinned.isEmpty) {
       return [
@@ -197,7 +202,8 @@ class _ChatsScreenState extends State<ChatsScreen> {
     ];
   }
 
-  void _openGraph(BuildContext context, String id) => Navigator.of(context).push(
+  void _openGraph(BuildContext context, String id) =>
+      Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => ChatGraphScreen(conversationId: id),
         ),
@@ -230,15 +236,11 @@ class _ChatsScreenState extends State<ChatsScreen> {
     }
   }
 
-  void _rowToast(ScaffoldMessengerState messenger, String message) =>
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(message),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+  void _rowToast(ScaffoldMessengerState messenger, String message) => messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
 
   Widget _sectionHeader(BuildContext context, String label) =>
       SliverToBoxAdapter(
@@ -247,35 +249,35 @@ class _ChatsScreenState extends State<ChatsScreen> {
           child: Text(
             label,
             style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                ),
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       );
 
   Widget _searchBar() => Padding(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-        child: SearchBar(
-          controller: _search,
-          hintText: 'Search chats',
-          padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 14),
+    padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+    child: SearchBar(
+      controller: _search,
+      hintText: 'Search chats',
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 14),
+      ),
+      leading: const Icon(Icons.search),
+      trailing: [
+        if (_query.isNotEmpty)
+          IconButton(
+            icon: const Icon(Icons.close),
+            onPressed: () {
+              _search.clear();
+              setState(() => _query = '');
+            },
           ),
-          leading: const Icon(Icons.search),
-          trailing: [
-            if (_query.isNotEmpty)
-              IconButton(
-                icon: const Icon(Icons.close),
-                onPressed: () {
-                  _search.clear();
-                  setState(() => _query = '');
-                },
-              ),
-          ],
-          onChanged: (v) => setState(() => _query = v),
-        ),
-      );
+      ],
+      onChanged: (v) => setState(() => _query = v),
+    ),
+  );
 
   /// Deletes a whole fork tree — the row stands for the family, so removing it
   /// removes every branch. The dialog says how many, because a row's title only
@@ -294,8 +296,8 @@ class _ChatsScreenState extends State<ChatsScreen> {
           n == 1
               ? '"${tree.root.title}" will be removed permanently.'
               : '"${tree.root.title}" and its ${tree.branchCount} '
-                  '${tree.branchCount == 1 ? 'branch' : 'branches'} will be '
-                  'removed permanently.',
+                    '${tree.branchCount == 1 ? 'branch' : 'branches'} will be '
+                    'removed permanently.',
         ),
         actions: [
           TextButton(
@@ -335,9 +337,9 @@ class _NoChatMatches extends StatelessWidget {
             Text(
               'No chats match your search.',
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -371,11 +373,7 @@ class _HeadlineAction extends StatelessWidget {
     final inToolbar =
         context.findAncestorWidgetOfExactType<NavigationToolbar>() != null;
     if (inToolbar) return const SizedBox.shrink();
-    return IconButton(
-      tooltip: tooltip,
-      icon: Icon(icon),
-      onPressed: onPressed,
-    );
+    return IconButton(tooltip: tooltip, icon: Icon(icon), onPressed: onPressed);
   }
 }
 
@@ -437,9 +435,7 @@ class ChatCard extends StatelessWidget {
     final shown = tree?.latest ?? conversation;
     final preview = shown.messages.isEmpty
         ? 'Empty'
-        : shown.messages.last.content
-            .replaceAll(RegExp(r'\s+'), ' ')
-            .trim();
+        : shown.messages.last.content.replaceAll(RegExp(r'\s+'), ' ').trim();
     // The row's message count, shown as a pill on the avatar. Like the preview
     // and the timestamp, it describes the freshest branch — the chat the reader
     // was last in — not the whole tree, whose branches would each re-count the
@@ -492,9 +488,9 @@ class ChatCard extends StatelessWidget {
                   : relativeTime(shown.updatedAt),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -544,7 +540,8 @@ class ChatCard extends StatelessWidget {
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(
-                      pinned ? Icons.push_pin : Icons.push_pin_outlined),
+                    pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                  ),
                   title: Text(pinned ? 'Unpin' : 'Pin'),
                 ),
               ),
@@ -626,17 +623,14 @@ class _MessageCountBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         // Ring the pill with the surface it sits on so it reads as a badge on
         // the avatar, not a smudge caught in its corner.
-        border: Border.all(
-          color: scheme.surfaceContainerLow,
-          width: 1.5,
-        ),
+        border: Border.all(color: scheme.surfaceContainerLow, width: 1.5),
       ),
       child: Text(
         compactCount(count),
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: scheme.onPrimaryContainer,
-              fontWeight: FontWeight.w700,
-            ),
+          color: scheme.onPrimaryContainer,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     );
   }
@@ -664,9 +658,9 @@ class _BranchBadge extends StatelessWidget {
           Text(
             '$count',
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: scheme.onSecondaryContainer,
-                  fontWeight: FontWeight.w600,
-                ),
+              color: scheme.onSecondaryContainer,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ],
       ),
@@ -689,14 +683,17 @@ class _EmptyChats extends StatelessWidget {
           children: [
             Icon(Icons.forum_outlined, size: 56, color: scheme.outline),
             const SizedBox(height: 16),
-            Text('No chats yet', style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'No chats yet',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             Text(
               'Tap New chat to start your first conversation.',
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
         ),

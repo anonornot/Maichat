@@ -5015,7 +5015,25 @@ class AppState extends ChangeNotifier {
   /// a per-chat [providerOverride]), its lorebooks when [Folder.autoLorebooks]
   /// is on, and its documents when [Folder.sharedEmbeddings] is on.
   String startChatWithCharacter(Character character, {String? folderId}) {
-    final conversation = newChatWith(character, folderId: folderId);
+    return _openFreshChat(newChatWith(character, folderId: folderId));
+  }
+
+  String startFreshGroup(Conversation source) {
+    final members = participantsOf(source);
+    if (!source.isGroup || members.length != source.memberIds.length) {
+      throw ArgumentError('Group members unavailable');
+    }
+    final chat = newChatWith(members.first)
+      ..title = source.title
+      ..participantIds.addAll(source.memberIds);
+    if (chat.memberIds.contains(chat.impersonateId)) {
+      chat.impersonateId = null;
+      chat.impersonateName = null;
+    }
+    return _openFreshChat(chat);
+  }
+
+  String _openFreshChat(Conversation conversation) {
     _conversations.insert(0, conversation);
     _leaveHostForMain();
     _activeId = conversation.id;
