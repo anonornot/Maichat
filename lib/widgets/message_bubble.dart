@@ -45,8 +45,10 @@ class MessageBubble extends StatelessWidget {
     this.onAvatarResize,
     this.onNameDrag,
     this.onLongPress,
+    this.onMessengerMenu,
     this.onAction,
     this.onSwipe,
+    this.onSwipeRegenerate,
     this.onAvatarTap,
     this.avatarOverride,
     this.userAvatarOverride,
@@ -97,6 +99,10 @@ class MessageBubble extends StatelessWidget {
   /// copy-on-long-press when not supplied (e.g. the preview).
   final VoidCallback? onLongPress;
 
+  /// Opens messenger actions for the touched frame (one line for a split turn).
+  /// Its bounds are in the root Navigator's overlay coordinates.
+  final ValueChanged<Rect>? onMessengerMenu;
+
   /// Dispatches an inline/overflow message action. Null in the settings preview
   /// (which passes [interactive]), where the action bar is suppressed.
   final void Function(MessageAction)? onAction;
@@ -105,6 +111,10 @@ class MessageBubble extends StatelessWidget {
   /// which is only drawn when the turn actually holds alternatives. Null leaves
   /// the control read-only (the preview).
   final void Function(int)? onSwipe;
+
+  /// Only supplied for a reply eligible for regeneration. Messenger swipes
+  /// request a fresh alternative when dragged right past the last saved one.
+  final VoidCallback? onSwipeRegenerate;
 
   /// Opens the avatar that was tapped, full size. Called with true for the user's
   /// side and false for the character's, so the chat can decide whose pictures to
@@ -236,6 +246,8 @@ class MessageBubble extends StatelessWidget {
         : foreground == null
         ? ink
         : Color(foreground);
+    final messengerReady =
+        messenger && !interactive && !editing && !pending;
     Widget bubble(
       Widget child, {
       bool continuation = false,
@@ -251,7 +263,10 @@ class MessageBubble extends StatelessWidget {
         continuation: continuation,
         typing: typing || (showCaret && !isUser),
       );
-      return frame;
+      final menu = onMessengerMenu;
+      return messengerReady && menu != null
+          ? _MessengerPressTarget(onOpen: menu, child: frame)
+          : frame;
     }
 
     final crossAxis = side.isLeft
@@ -267,7 +282,12 @@ class MessageBubble extends StatelessWidget {
         textColor,
         showCaret,
         typing: skin == AppSkin.whatsapp && !isUser,
-        selectable: true,
+        selectable:
+            !messenger ||
+            interactive ||
+            (onMessengerMenu == null &&
+                onSwipe == null &&
+                onSwipeRegenerate == null),
         displayed: displayed,
         leading: leading,
       );
@@ -317,6 +337,7 @@ class MessageBubble extends StatelessWidget {
 
     if (messenger) {
       Widget body = content();
+      if (messengerReady) body = _messengerSwipeGestures(body);
       if (skin == AppSkin.instagram && !isUser) {
         // Only the bottom bubble wears the speaker's portrait. Keep the gutter
         // on earlier turns so every bubble in the run starts at the same x.
@@ -677,8 +698,32 @@ class MessageBubble extends StatelessWidget {
     }
 
     return _SwipeGestureArea(
-      onNext: () => step(1),
-      onPrevious: () => step(-1),
+      onLeft: () => step(1),
+      onRight: () => step(-1),
+      child: child,
+    );
+  }
+
+  Widget _messengerSwipeGestures(Widget child) {
+    final swipe = onSwipe;
+    final regenerate = message.role == 'assistant' ? onSwipeRegenerate : null;
+    if (streaming ||
+        ((!message.hasSwipes || swipe == null) && regenerate == null)) {
+      return child;
+    }
+    final index = message.swipeIndex;
+    return _SwipeGestureArea(
+      overSelection: false,
+      onLeft: () {
+        if (index > 0) swipe?.call(index - 1);
+      },
+      onRight: () {
+        if (index + 1 < message.swipeCount) {
+          swipe?.call(index + 1);
+        } else {
+          regenerate?.call();
+        }
+      },
       child: child,
     );
   }
@@ -1452,8 +1497,91 @@ class MessageBubble extends StatelessWidget {
   }
 }
 
-/// Sideways swiping over a turn: drag it left for the next alternative, right for
-/// the previous one.
+/// The touch target is the painted frame, not the turn's row or its avatar.
+/// Observe the pointer for immediate feedback only; the arena still decides
+/// whether this frame was tapped/held or a link, photo or scroll won instead.
+class _MessengerPressTarget extends StatefulWidget {
+  const _MessengerPressTarget({required this.onOpen, required this.child});
+
+  final ValueChanged<Rect> onOpen;
+  final Widget child;
+
+  @override
+  State<_MessengerPressTarget> createState() => _MessengerPressTargetState();
+}
+
+class _MessengerPressTargetState extends State<_MessengerPressTarget> {
+  int? _pointer;
+  Offset _origin = Offset.zero;
+
+  void _down(PointerDownEvent event) {
+    if (_pointer != null || event.buttons != kPrimaryButton) return;
+    _origin = event.position;
+    setState(() => _pointer = event.pointer);
+  }
+
+  void _release() {
+    if (_pointer != null) setState(() => _pointer = null);
+  }
+
+  void _open() {
+    _release();
+    final frame = context.findRenderObject();
+    final overlay = Navigator.of(
+      context,
+      rootNavigator: true,
+    ).overlay?.context.findRenderObject();
+    if (frame is! RenderBox ||
+        overlay is! RenderBox ||
+        !frame.attached ||
+        !overlay.attached) {
+      return;
+    }
+    widget.onOpen(
+      MatrixUtils.transformRect(
+        frame.getTransformTo(overlay),
+        Offset.zero & frame.size,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = MediaQuery.gestureSettingsOf(context);
+    return Listener(
+      onPointerDown: _down,
+      onPointerMove: (e) {
+        if (e.pointer == _pointer &&
+            (e.position - _origin).distance >
+                computeHitSlop(e.kind, settings)) {
+          _release();
+        }
+      },
+      onPointerUp: (e) {
+        if (e.pointer == _pointer) _release();
+      },
+      onPointerCancel: (e) {
+        if (e.pointer == _pointer) _release();
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _open,
+        onLongPress: _open,
+        child: ImageFiltered(
+          enabled: _pointer != null,
+          imageFilter: const ColorFilter.mode(
+            Color(0x24000000),
+            BlendMode.srcATop,
+          ),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Sideways swiping over a turn. The skin decides what each physical direction
+/// does; both share the same distance/velocity thresholds and drag feedback.
 ///
 /// The turn follows the finger — with resistance, so it never runs away — and
 /// settles back the moment the finger lifts. Only *horizontal* drags are claimed,
@@ -1468,13 +1596,15 @@ class MessageBubble extends StatelessWidget {
 /// either, so an idle turn pays nothing for having this wrapper.
 class _SwipeGestureArea extends StatefulWidget {
   const _SwipeGestureArea({
-    required this.onNext,
-    required this.onPrevious,
+    required this.onLeft,
+    required this.onRight,
+    this.overSelection = true,
     required this.child,
   });
 
-  final VoidCallback onNext;
-  final VoidCallback onPrevious;
+  final VoidCallback onLeft;
+  final VoidCallback onRight;
+  final bool overSelection;
   final Widget child;
 
   @override
@@ -1545,9 +1675,9 @@ class _SwipeGestureAreaState extends State<_SwipeGestureArea>
     final fast = (details.primaryVelocity ?? 0).abs() > _commitVelocity;
     final needed = fast ? _flickDistance : _commitDistance;
     if (_travel <= -needed) {
-      widget.onNext();
+      widget.onLeft();
     } else if (_travel >= needed) {
-      widget.onPrevious();
+      widget.onRight();
     }
     _settleHome();
   }
@@ -1561,40 +1691,27 @@ class _SwipeGestureAreaState extends State<_SwipeGestureArea>
 
   @override
   Widget build(BuildContext context) {
+    Widget detector([Widget? child]) => GestureDetector(
+      dragStartBehavior: DragStartBehavior.down,
+      onHorizontalDragStart: _start,
+      onHorizontalDragUpdate: _update,
+      onHorizontalDragEnd: _end,
+      onHorizontalDragCancel: _settleHome,
+      child: child,
+    );
     return ValueListenableBuilder<double>(
       valueListenable: _shift,
-      // The turn is handed through as the builder's child, so a drag never
-      // rebuilds the message — it only re-offsets the layer it is painted on.
-      child: Stack(
-        children: [
-          widget.child,
-          // The gesture lives in a **transparent sheet over** the turn rather
-          // than in a detector around it, and that is the whole trick. On Android
-          // a message's own selectable text installs a horizontal drag of its own
-          // (to drag-select) which takes victory the instant the touch slop is
-          // cleared; a detector wrapped *around* the turn is offered the pointer
-          // second and always loses, so a sideways drag across the words selected
-          // text and the turn never moved. A translucent overlay sitting last in
-          // this stack is hit first, so its recognizer is offered the pointer
-          // first and wins the tie at the ordinary threshold — no lowered slop, no
-          // change to the per-axis race the thread's vertical scrolling wins.
-          //
-          // Translucent, so everything underneath stays live: taps on a picture,
-          // the ‹ 1/2 › arrows, and the long press that still selects text (a long
-          // press is a different gesture, and this claims only sideways drags).
-          Positioned.fill(
-            child: GestureDetector(
-              // From the moment the finger goes down, so the turn tracks it from
-              // the first pixel instead of jumping once the slop is cleared.
-              dragStartBehavior: DragStartBehavior.down,
-              onHorizontalDragStart: _start,
-              onHorizontalDragUpdate: _update,
-              onHorizontalDragEnd: _end,
-              onHorizontalDragCancel: _settleHome,
-            ),
-          ),
-        ],
-      ),
+      // MaiChat's selectable text drag would beat an ancestor on Android. Its
+      // translucent drag-only sheet gets first chance, without claiming taps.
+      // Messenger has no text-selection contest: defer to embedded controls.
+      child: widget.overSelection
+          ? Stack(
+              children: [
+                widget.child,
+                Positioned.fill(child: detector()),
+              ],
+            )
+          : detector(widget.child),
       builder: (context, shift, child) =>
           Transform.translate(offset: Offset(shift, 0), child: child),
     );

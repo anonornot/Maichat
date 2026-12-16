@@ -304,7 +304,9 @@ void main() {
               .getTopLeft(
                 find.byKey(
                   Key(
-                    'composer-field',
+                    skin == AppSkin.maichat
+                        ? 'composer-field'
+                        : 'message-editor',
                   ),
                 ),
               )

@@ -33,6 +33,7 @@ import '../widgets/character_avatar.dart';
 import '../widgets/floating_images_layer.dart';
 import '../widgets/interface_preset_sheet.dart';
 import '../widgets/message_bubble.dart';
+import '../widgets/message_context_popup.dart';
 import '../widgets/message_info_sheet.dart';
 import '../models/appearance.dart';
 import '../widgets/message_markdown.dart';
@@ -182,6 +183,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// The index of the message currently being edited in place, or null.
   int? _editingIndex;
+  ChatMessage? _editingTurn;
+  bool _restoreComposerFocus = false;
   final _editedRow = GlobalKey();
   final _composerSurface = GlobalKey();
   Timer? _revealTimer;
@@ -872,8 +875,11 @@ class _ChatScreenState extends State<ChatScreen> {
     // An editor cannot outlive what it is editing: a chat switched away from, or a
     // turn deleted (or rolled back by a regenerate) out from under it, closes it.
     if (_editingIndex != null &&
-        (conversation.id != _lastConvId || _editingIndex! >= count)) {
+        (conversation.id != _lastConvId ||
+            _editingIndex! >= count ||
+            !identical(conversation.messages[_editingIndex!], _editingTurn))) {
       _editingIndex = null;
+      _editingTurn = null;
     }
     if (conversation.id != _lastConvId) {
       _asideOpen = false;
@@ -973,6 +979,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     // Ordinary chats and the Studio Playground share the same pane layout.
     final hosted = widget.host != null;
+    final waEdit = skin == AppSkin.whatsapp && _editingIndex != null;
     final chat = Stack(
       children: [
         _KeyboardShift(
@@ -980,7 +987,31 @@ class _ChatScreenState extends State<ChatScreen> {
           onLift: _scheduleEditorReveal,
           child: _chatBody(state, conversation, ui, topInset, floatingComposer),
         ),
-        if (skin != AppSkin.maichat)
+        if (waEdit)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: Material(
+              color: bg,
+              child: Padding(
+                padding: EdgeInsets.only(top: topInset),
+                child: SizedBox(
+                  height: 56,
+                  child: Row(
+                    children: [
+                      BackButton(onPressed: _stopEditing),
+                      Text(
+                        'Edit message',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          )
+        else if (skin != AppSkin.maichat)
           Positioned(
             top: 0,
             left: 0,
@@ -1116,6 +1147,7 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           ),
+        if (!waEdit)
           Positioned(
             top: topInset + (skin == AppSkin.maichat ? 6 : 4),
             left: skin == AppSkin.maichat ? 8 : null,
@@ -1127,7 +1159,7 @@ class _ChatScreenState extends State<ChatScreen> {
               onTap: _togglePane,
             ),
           ),
-        if (ui.looksButtonEnabled)
+        if (!waEdit && ui.looksButtonEnabled)
           Positioned(
             top: topInset + (skin == AppSkin.maichat ? 6 : 4),
             right: skin == AppSkin.maichat ? 8 : 56,
@@ -1146,9 +1178,17 @@ class _ChatScreenState extends State<ChatScreen> {
     );
 
     return PopScope(
-      canPop: !_drawerVisible && !_asideVisible && !_asideOpen,
+      canPop:
+          _editingIndex == null &&
+          !_drawerVisible &&
+          !_asideVisible &&
+          !_asideOpen,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_editingIndex != null) {
+          _stopEditing();
+          return;
+        }
         if (skin != AppSkin.maichat && _drawerVisible) {
           _setPaneOpen(false);
         } else if (_asideVisible || _asideOpen) {
@@ -1296,6 +1336,15 @@ class _ChatScreenState extends State<ChatScreen> {
         ? _EmptyState(configured: state.isConfigured, onSettings: _openSettings)
         : Stack(
             children: [
+              if (_editingIndex != null &&
+                  state.viewPrefs.skin == AppSkin.whatsapp)
+                Positioned.fill(
+                  child: ColoredBox(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surface.withValues(alpha: .88),
+                  ),
+                ),
               // The thread is its own retained layer, so moving a floating picture
               // over it re-composites that one cached layer instead of re-recording
               // the whole message viewport (every visible bubble) on the UI thread
@@ -1409,6 +1458,8 @@ class _ChatScreenState extends State<ChatScreen> {
     double bottom = 8,
   }) {
     final ui = state.interfaceFor(conversation);
+    final skin = state.viewPrefs.skin;
+    final messenger = skin != AppSkin.maichat;
     final character = state.characterFor(
       conversation,
       conversation.characterId,
@@ -1457,7 +1508,8 @@ class _ChatScreenState extends State<ChatScreen> {
       itemBuilder: (context, index) {
         final msgIndex = conversation.messages.length - 1 - index;
         final isLast = index == 0;
-        var message = conversation.messages[msgIndex];
+        final storedMessage = conversation.messages[msgIndex];
+        var message = storedMessage;
         // The newest turn, held at the text it had when the reader scrolled away
         // mid-stream. Everything else about the turn is live.
         if (isLast && _frozenTail != null) {
@@ -1508,7 +1560,7 @@ class _ChatScreenState extends State<ChatScreen> {
         final lastInGroup = isLast || !sameSpeaker(msgIndex + 1);
         final popToken = _popTokens[msgIndex];
         final signature = <Object?>[
-          state.viewPrefs.skin,
+          skin,
           isLast,
           firstInGroup,
           lastInGroup,
@@ -1527,10 +1579,29 @@ class _ChatScreenState extends State<ChatScreen> {
           hiddenTools.join('|'),
           toolProjection.staleRuns.contains(message.toolRun?.id),
         ];
+        Widget focusTurn(Widget row) {
+          if (skin != AppSkin.whatsapp || _editingIndex == null || editing) {
+            return row;
+          }
+          return ExcludeSemantics(
+            child: IgnorePointer(child: Opacity(opacity: .18, child: row)),
+          );
+        }
+
         final cached = editing ? null : _bubbles[msgIndex];
         if (cached != null && listEquals(cached.signature, signature)) {
-          return cached.widget;
+          return focusTurn(cached.widget);
         }
+        // An overlay or a drag can outlive its source row: the reverse list
+        // reuses indexes after deletes, forks and new replies.
+        bool isCurrentTurn() =>
+            mounted &&
+            identical(state.active, conversation) &&
+            state.viewPrefs.skin == skin &&
+            _editingIndex != msgIndex &&
+            msgIndex < conversation.messages.length &&
+            identical(conversation.messages[msgIndex], storedMessage);
+
         final bubble = MessageBubble(
             firstInGroup: firstInGroup,
             lastInGroup: lastInGroup,
@@ -1551,13 +1622,46 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           pending: pending,
           streaming: state.streaming,
-          editing: editing,
+          editing: editing && !messenger,
           editController: editing ? _edit : null,
           onEditCancel: _stopEditing,
           onEditSave: () => _saveEdit(state, conversation, msgIndex),
           onAction: (action) =>
               _runMessageAction(state, conversation, msgIndex, action),
-          onSwipe: (swipe) => state.setSwipe(conversation.id, msgIndex, swipe),
+            onSwipe: (swipe) {
+              if (!messenger || isCurrentTurn()) {
+                state.setSwipe(conversation.id, msgIndex, swipe);
+              }
+            },
+            onSwipeRegenerate:
+                messenger && isLast && message.role == 'assistant'
+                ? () {
+                    // Unlike an explicit Regenerate, swiping must never drop
+                    // later history, even if a turn arrived during the drag.
+                    if (!isCurrentTurn() ||
+                        state.streaming ||
+                        msgIndex != conversation.messages.length - 1 ||
+                        storedMessage.swipeIndex !=
+                            storedMessage.swipeCount - 1) {
+                      return;
+                    }
+                    _runMessageAction(
+                      state,
+                      conversation,
+                      msgIndex,
+                      MessageAction.regenerate,
+                    );
+                  }
+                : null,
+            onMessengerMenu: messenger
+                ? (anchor) => _showMessengerMessageActions(
+                    state,
+                    conversation,
+                    msgIndex,
+                    anchor,
+                    isCurrentTurn,
+                  )
+                : null,
           onLongPress: message.content.isEmpty
               ? null
               : () => _showMessageActions(state, conversation, msgIndex),
@@ -1599,7 +1703,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (editing) return KeyedSubtree(key: _editedRow, child: decorated);
         if (_bubbles.length >= _bubbleCacheMax) _bubbles.clear();
         _bubbles[msgIndex] = _CachedBubble(signature, decorated);
-        return decorated;
+        return focusTurn(decorated);
       },
     );
     if (toolConfig.trackerPlacement != 'pinned') return list;
@@ -1616,19 +1720,45 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  /// Starts editing the turn at [index] in place: its own bubble becomes the
-  /// editor (avatar, name, pictures and layout all untouched) and its action bar
-  /// becomes ✕/✓.
+  /// MaiChat edits the bubble in place; messenger skins edit in the composer
+  /// with a separate controller so an unsent draft survives save or cancel.
   void _startEditing(Conversation conversation, int index) {
     if (index < 0 || index >= conversation.messages.length) return;
-    _edit.value = TextEditingValue(text: conversation.messages[index].content);
+    final turn = conversation.messages[index];
+    final messenger =
+        context.read<AppState>().viewPrefs.skin != AppSkin.maichat;
+    _editingTurn = turn;
+    _restoreComposerFocus = messenger && _composerFocus.hasFocus;
+    _edit.value = TextEditingValue(
+      text: turn.content,
+      selection: TextSelection.collapsed(offset: turn.content.length),
+    );
+    if (messenger) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_editingTurn, turn)) {
+          _composerFocus.requestFocus();
+        }
+      });
+    }
     setState(() => _editingIndex = index);
   }
 
   /// Leaves the editor, keeping nothing.
   void _stopEditing() {
     if (_editingIndex == null) return;
-    setState(() => _editingIndex = null);
+    if (context.read<AppState>().viewPrefs.skin != AppSkin.maichat) {
+      if (_restoreComposerFocus) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _editingIndex == null) _composerFocus.requestFocus();
+        });
+      } else {
+        _composerFocus.unfocus();
+      }
+    }
+    setState(() {
+      _editingIndex = null;
+      _editingTurn = null;
+    });
   }
 
   /// Commits what was typed and leaves the editor.
@@ -1637,6 +1767,11 @@ class _ChatScreenState extends State<ChatScreen> {
     Conversation conversation,
     int index,
   ) async {
+    if (index >= conversation.messages.length ||
+        !identical(conversation.messages[index], _editingTurn)) {
+      _stopEditing();
+      return;
+    }
     final text = _edit.text;
     _stopEditing();
     await state.editMessage(conversation.id, index, text);
@@ -1808,6 +1943,84 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Future<void> _showMessengerMessageActions(
+    AppState state,
+    Conversation conversation,
+    int index,
+    Rect anchor,
+    bool Function() isCurrentTurn,
+  ) async {
+    if (!isCurrentTurn()) return;
+    final lengthWhenOpened = conversation.messages.length;
+    final message = conversation.messages[index];
+    final choice = await _pickMessageAction(
+      state.viewPrefs.skin,
+      anchor,
+      message,
+      state.interfaceFor(conversation),
+      state.streaming,
+    );
+    if (!isCurrentTurn()) return;
+    switch (choice) {
+      case MessageAction action:
+        if (state.streaming && action.blockedWhileStreaming) return;
+        // A fresh reply might have landed while this menu was open. Never
+        // truncate history the reader didn't see when they chose Regenerate.
+        if (action == MessageAction.regenerate &&
+            conversation.messages.length != lengthWhenOpened) {
+          return;
+        }
+        _runMessageAction(state, conversation, index, action);
+      case _VariantStep step:
+        if (!state.streaming) {
+          await state.setSwipe(
+            conversation.id,
+            index,
+            message.swipeIndex + step.delta,
+          );
+        }
+    }
+  }
+
+  Future<Object?> _pickMessageAction(
+    AppSkin skin,
+    Rect anchor,
+    ChatMessage message,
+    ChatInterface ui,
+    bool streaming,
+  ) => showMessengerMessageMenu<Object>(
+    context: context,
+    skin: skin,
+    anchor: anchor,
+    outgoing: message.isUser,
+    items: [
+      for (final pref in ui.messageActions)
+        if (pref.action.appliesTo(message.isUser))
+          MessengerMenuItem(
+            value: pref.action,
+            label: pref.action.label,
+            icon: pref.action.icon,
+            primary: pref.inline || pref.action == MessageAction.edit,
+            enabled: !streaming || !pref.action.blockedWhileStreaming,
+          ),
+      if (message.hasSwipes)
+        for (final step in _VariantStep.values)
+          MessengerMenuItem(
+            value: step,
+            label: step == _VariantStep.previous
+                ? 'Previous alternative'
+                : 'Next alternative',
+            icon: step == _VariantStep.previous
+                ? Icons.chevron_left
+                : Icons.chevron_right,
+            enabled:
+                !streaming &&
+                message.swipeIndex + step.delta >= 0 &&
+                message.swipeIndex + step.delta < message.swipeCount,
+          ),
+    ],
+  );
+
   /// The per-message action sheet: copy, edit, regenerate (assistant turns),
   /// fork from here, or delete.
   void _showMessageActions(
@@ -1922,6 +2135,10 @@ class _ChatScreenState extends State<ChatScreen> {
     final scheme = Theme.of(context).colorScheme;
     final persona = state.impersonationFor(state.active);
     final conversation = state.active;
+    final editIndex = _editingIndex;
+    if (editIndex != null && state.viewPrefs.skin != AppSkin.maichat) {
+      return _messengerEditor(state, conversation, editIndex);
+    }
     final groupEnabled = state.groupChatsEnabled;
     final ui = state.interfaceFor(conversation);
     // Live markdown formatting is only wired into the expressive composer, and
@@ -2197,6 +2414,89 @@ class _ChatScreenState extends State<ChatScreen> {
           else
             _expressiveComposerBox(state, ui, persona, panelAboveBox),
         ],
+      ),
+    );
+  }
+
+  Widget _messengerEditor(
+    AppState state,
+    Conversation conversation,
+    int index,
+  ) {
+    final skin = state.viewPrefs.skin;
+    final wa = skin == AppSkin.whatsapp;
+    final ig = skin == AppSkin.instagram;
+    final accent = wa
+        ? const Color(0xff1dab61)
+        : ig
+        ? const Color(0xff6457ef)
+        : const Color(0xff209ef4);
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      key: _composerDockKey,
+      color: _chatSurface(scheme, skin, scheme.surface),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!wa)
+              Row(
+                children: [
+                  if (!ig)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Icon(Icons.edit_outlined, color: accent),
+                    ),
+                  Expanded(
+                    child: Text(ig ? 'Editing Message' : 'Edit Message'),
+                  ),
+                  IconButton(
+                    key: const Key('edit-cancel'),
+                    tooltip: 'Cancel edit',
+                    icon: const Icon(Icons.close),
+                    onPressed: _stopEditing,
+                  ),
+                ],
+              ),
+            Row(
+              children: [
+                Expanded(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: TextField(
+                        key: const Key('message-editor'),
+                        controller: _edit,
+                        focusNode: _composerFocus,
+                        minLines: 1,
+                        maxLines: 5,
+                        keyboardType: TextInputType.multiline,
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton.filled(
+                  key: const Key('edit-save'),
+                  tooltip: 'Save edit',
+                  onPressed: () => _saveEdit(state, conversation, index),
+                  style: IconButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: Icon(ig ? Icons.send : Icons.check),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2775,6 +3075,14 @@ class _ComposerController extends TextEditingController {
       children: buildComposerSpans(text, build(base)),
     );
   }
+}
+
+enum _VariantStep {
+  previous(-1),
+  next(1);
+
+  const _VariantStep(this.delta);
+  final int delta;
 }
 
 /// Which delete the reader picked in the confirmation — see [_deleteMessage].
