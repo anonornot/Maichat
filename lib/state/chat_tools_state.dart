@@ -286,7 +286,7 @@ extension ChatToolsState on AppState {
         ? active
         : _conversationById(conversationId);
     if (c == null) throw StateError('Choose a chat to test this tool.');
-    if (_streaming || !_chatToolWriting.add(c.id)) {
+    if (streaming || !_chatToolWriting.add(c.id)) {
       throw StateError(
         'Wait for this chat to finish before testing an action.',
       );
@@ -1052,7 +1052,7 @@ extension ChatToolsState on AppState {
     if (base == null) {
       throw ChatApiException('Set up a provider in Settings first.');
     }
-    final canWrite = !_streaming && _chatToolWriting.add(c.id);
+    final canWrite = !streaming && _chatToolWriting.add(c.id);
     var stopped = run?.cancelled ?? false;
     _ChatToolBudget? activeBudget;
     final client = AgentClient();

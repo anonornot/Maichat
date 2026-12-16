@@ -347,23 +347,11 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Pictures already chosen for the next send, in the order they were picked.
   final List<MessageImage> _attachments = <MessageImage>[];
 
-  /// The text the newest turn had when the reader scrolled away from the bottom
-  /// mid-stream, and how far the thread had grown by then.
-  ///
-  /// The thread is a *reversed* list, so its newest turn is the one anchored to
-  /// the bottom and everything older is measured from it: every time that turn
-  /// gains (or, when a half-written markdown fence reflows, loses) a line, every
-  /// message above it moves by that much. Somebody reading three screens back
-  /// therefore watched the page twitch on every token. While they are away the
-  /// newest turn is drawn with the text it had when they left, so the thread holds
-  /// perfectly still; it catches up the moment they return to the bottom.
-  String? _frozenTail;
-  String _frozenTailReasoning = '';
-
-  /// The held-still copy of the newest turn, made once per freeze rather than on
-  /// every repaint. A fresh copy each time would look like a changed message to
-  /// [_bubbles] and rebuild the bubble the freeze exists to leave alone.
-  ChatMessage? _frozenCopy;
+  /// A growing tail in a reversed list moves every older turn above it. Hold
+  /// the immutable message the reader last saw while scrolled away. Key by row:
+  /// a paced user turn can hand off to an assistant turn without going idle.
+  /// The assistant must never inherit the user's frozen words or speaker.
+  final _frozenTails = <int, ChatMessage>{};
 
   /// Bubbles already built, by message position — see [_CachedBubble].
   final Map<int, _CachedBubble> _bubbles = <int, _CachedBubble>{};
@@ -534,8 +522,9 @@ class _ChatScreenState extends State<ChatScreen> {
     // the next — but it is a good moment to make sure it has reached disk.
     _flushHint();
     _stickToLatest();
+    // Subsequent lines and the reply already follow while pinned. Don't pull a
+    // reader back if they scrolled away or switched chats during delivery.
     await state.send(text, images: images);
-    _stickToLatest();
   }
 
   /// Opens a side conversation without adding a turn to the story.
@@ -942,6 +931,7 @@ class _ChatScreenState extends State<ChatScreen> {
       // Another chat's bubbles are no use here, and their closures point at the
       // thread they were built for.
       _bubbles.clear();
+      _frozenTails.clear();
       _popTokens.clear();
       _scrollToEnd();
     } else if (count != _lastMessageCount) {
@@ -952,6 +942,7 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       } else {
         _popTokens.removeWhere((index, _) => index >= count);
+        _frozenTails.clear();
       }
       _lastMessageCount = count;
       if (grew) {
@@ -970,20 +961,10 @@ class _ChatScreenState extends State<ChatScreen> {
     // Keep pinned to the newest text as a reply streams in — but only while the
     // reader is at the bottom, so scrolling up during a stream is never undone.
     if (state.streaming && _stick) _scrollToEnd();
-    // Away from the bottom mid-stream: hold the newest turn at the text it had
-    // when they left, so the thread they are reading does not twitch on every
-    // token — see [_frozenTail].
-    if (state.streaming && !_stick && !conversation.isEmpty) {
-      final tail = conversation.messages.last;
-      if (_frozenTail == null) {
-        _frozenTail = tail.content;
-        _frozenTailReasoning = tail.reasoning;
-        _frozenCopy = null;
-      }
-    } else if (_frozenTail != null) {
-      _frozenTail = null;
-      _frozenTailReasoning = '';
-      _frozenCopy = null;
+    if (state.streaming && !_stick && count > 0) {
+      _frozenTails.putIfAbsent(count - 1, () => conversation.messages.last);
+    } else {
+      _frozenTails.clear();
     }
 
     // The status-bar inset, read from **viewPadding** rather than padding. They
@@ -1560,15 +1541,7 @@ class _ChatScreenState extends State<ChatScreen> {
         final msgIndex = conversation.messages.length - 1 - index;
         final isLast = index == 0;
         final storedMessage = conversation.messages[msgIndex];
-        var message = storedMessage;
-        // The newest turn, held at the text it had when the reader scrolled away
-        // mid-stream. Everything else about the turn is live.
-        if (isLast && _frozenTail != null) {
-          message = _frozenCopy ??= message.copyWith(
-            content: _frozenTail,
-            reasoning: _frozenTailReasoning,
-          );
-        }
+        final message = _frozenTails[msgIndex] ?? storedMessage;
         // Being edited: the very same bubble, with the words editable in place —
         // see [MessageBubble.editing]. Never the cache: the editor holds a live
         // controller, and a cached widget would hand it to the wrong turn.
@@ -1593,10 +1566,14 @@ class _ChatScreenState extends State<ChatScreen> {
         final userAvatarOverride = userSpeaker == null
             ? null
             : state.avatarRefFor(conversation, userSpeaker);
-        // The waiting state belongs to a reply landing in the thread. A line
-        // being written for the *composer* is a request too, but nothing in the
-        // transcript is waiting on it.
-        final pending = isLast && state.streaming && !state.writingForUser;
+        // Only an assistant reply can be pending. A locally paced user turn
+        // keeps Stop available without showing assistant typing on that row.
+        final pending =
+            isLast &&
+            !message.isUser &&
+            state.streaming &&
+            !state.writingForUser &&
+            !state.sendingTextLines;
         // Everything the bubble is drawn from. Unchanged since the last build
         // means the bubble is unchanged, and handing back the very same widget
         // lets Flutter skip the subtree — see [_CachedBubble].

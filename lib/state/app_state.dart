@@ -96,6 +96,32 @@ class TextingReplyRun {
   final MessageVariant? completed;
 }
 
+/// One outgoing turn, owned by its original chat even when another is on screen.
+/// Only [delivered] is published. Neither the suffix nor the timer is stored.
+class _OutgoingTexts {
+  _OutgoingTexts(this.chat, this.host, this.full, this.ends)
+    : delivered = full.copyWith(content: full.content.substring(0, ends.first));
+
+  final Conversation chat;
+  final ChatHost? host;
+  final ChatMessage full;
+  /// Snapshotted once from the regex-processed turn; the last step publishes
+  /// [full] itself, including any trailing whitespace beyond the last line.
+  final List<int> ends;
+  ChatMessage delivered;
+  int shown = 1;
+  late Timer timer;
+  final done = Completer<void>();
+
+  // LineSplitter boundaries without rebuilding the text from split lines. In
+  // particular CRLF, trailing spaces and blank lines survive on the wire.
+  static final _line = RegExp(r'[^\r\n]+');
+  static List<int> lineEnds(String text) => [
+    for (final match in _line.allMatches(text))
+      if (match[0]!.trim().isNotEmpty) match.end,
+  ];
+}
+
 /// Single source of truth for providers, threads and the in-flight reply.
 class AppState extends ChangeNotifier {
   void _notifyBtw() {
@@ -319,7 +345,11 @@ class AppState extends ChangeNotifier {
   Appearance get appearance => _appearance;
   ChatInterface get chatInterface => _chatInterface;
   bool get ready => _ready;
-  bool get streaming => _streaming;
+  /// Includes the user's outgoing lines, which reserve the same Send/Stop slot
+  /// but have no assistant placeholder or network request yet.
+  bool get streaming => _streaming || sendingTextLines;
+  bool get sendingTextLines => _outgoingTexts != null;
+  _OutgoingTexts? _outgoingTexts;
 
   /// Whether the request in flight is writing the *user's* next line rather than
   /// a reply — [writeForUser]. The composer shows its own progress for it, and
@@ -1743,7 +1773,7 @@ class AppState extends ChangeNotifier {
   /// bar's "tap a chip to let them speak" action. No user turn is added; the
   /// character responds to the conversation as it stands.
   Future<void> speakAs(String characterId) async {
-    if (_streaming) return;
+    if (streaming) return;
     final conversation = active;
     final character = characterFor(conversation, characterId);
     if (character == null) return;
@@ -2411,6 +2441,7 @@ class AppState extends ChangeNotifier {
       );
     }
     _btwRestoring = true;
+    _cancelOutgoingTexts();
     _btwGeneration++;
     try {
       // Fence off callbacks from the former side threads before any await.
@@ -2468,15 +2499,21 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  int _storeReloads = 0;
+
   /// Re-reads every store entry into memory. A restore writes the store from
   /// underneath the running app, so this is how the screens catch up.
   Future<void> reloadFromStore() async {
+    _storeReloads++;
+    _cancelOutgoingTexts();
     _textingReplyRun = null;
     try {
       if (_btwPendingWrites > 0) await _btwSaves;
       await _load();
     } catch (error) {
       _fail('Saved data could not be re-read after a restore: $error');
+    } finally {
+      _storeReloads--;
     }
     notifyListeners();
   }
@@ -4265,7 +4302,12 @@ class AppState extends ChangeNotifier {
       _textingPrefs.enabledFor(conversationId);
 
   Future<void> setTextingMode(String id, bool enabled) {
-    return _updateTextingPrefs(_textingPrefs.withMode(id, enabled));
+    final batch = _outgoingTexts;
+    final saved = _updateTextingPrefs(_textingPrefs.withMode(id, enabled));
+    if (!enabled && batch != null && batch.chat.id == id) {
+      _advanceOutgoingTexts(batch, finish: true);
+    }
+    return saved;
   }
 
   Future<void> setTextingDelayRange(int minMs, int maxMs) =>
@@ -5387,8 +5429,9 @@ class AppState extends ChangeNotifier {
   /// Empties the active thread but keeps it around — the "restart chat"
   /// action. Any in-flight reply is aborted first.
   Future<void> restartConversation() async {
-    if (_streaming) stop();
     final conversation = active;
+    if (identical(_outgoingTexts?.chat, conversation)) _cancelOutgoingTexts();
+    if (_streaming) stop();
     if (identical(_textingReplyRun?.conversation, conversation)) {
       _textingReplyRun = null;
     }
@@ -5414,6 +5457,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> deleteConversation(String id) async {
+    if (_outgoingTexts?.chat.id == id) _cancelOutgoingTexts();
     if (_textingReplyRun?.conversation.id == id) _textingReplyRun = null;
     if (id == active.id && _streaming) stop();
     // A title being generated for the chat being deleted is cancelled with it,
@@ -5507,7 +5551,13 @@ class AppState extends ChangeNotifier {
   /// placeholder turn. A picture on its own (no text) is a perfectly good send.
   Future<void> send(String text, {List<MessageImage> images = const []}) async {
     final prompt = text.trim();
-    if ((prompt.isEmpty && images.isEmpty) || _streaming) return;
+    if ((prompt.isEmpty && images.isEmpty) ||
+        streaming ||
+        _btwDisposed ||
+        _btwRestoring ||
+        _storeReloads > 0) {
+      return;
+    }
 
     // Resolve the provider before materializing a thread, so a misconfigured
     // app never spawns an empty conversation just to bail out.
@@ -5519,31 +5569,116 @@ class AppState extends ChangeNotifier {
 
     final conversation = active;
 
-    if (conversation.isEmpty) {
-      // A picture with nothing typed still deserves a name for the chat lists.
-      conversation.retitleFrom(prompt.isEmpty ? 'Picture' : prompt);
-    }
     // In a group chat the user's turn is tagged with whoever they are speaking
     // as, so the transcript and the wire can label it (mirrors how each member's
     // replies carry their speaker).
     final speaking = conversation.isGroup
         ? impersonationFor(conversation)
         : null;
-    // Permanent user-input regex rewrites the turn as it is stored (the chat
-    // title and the empty check above stay on what was actually typed).
+    // Rewrite once, before deciding which lines count. For texting, use offsets
+    // into the exact rewritten input, not a reconstruction from trimmed lines.
+    final texting = textingModeFor(conversation.id);
     final storedPrompt = applyRegexToUserInput(
-      prompt,
+      texting && prompt.isNotEmpty ? text : prompt,
       conversation: conversation,
     );
-    conversation.messages.add(
-      ChatMessage(
-        role: 'user',
-        content: storedPrompt,
-        images: images,
-        speakerId: speaking?.id,
-        speakerName: speaking?.displayName,
-      ),
+    final ends = texting
+        ? _OutgoingTexts.lineEnds(storedPrompt)
+        : const <int>[];
+    final paced = ends.length > 1;
+    final turn = ChatMessage(
+      role: 'user',
+      content: storedPrompt,
+      texting: paced,
+      images: images,
+      speakerId: speaking?.id,
+      speakerName: speaking?.displayName,
     );
+    if (paced) {
+      final batch = _OutgoingTexts(
+        conversation,
+        _hostOf(conversation),
+        turn,
+        ends,
+      );
+      if (conversation.isEmpty) {
+        // A Stop must not expose the unsent suffix through the title.
+        conversation.retitleFrom(batch.delivered.content);
+      }
+      _outgoingTexts = batch;
+      _textingReplyRun = null;
+      conversation.messages.add(batch.delivered);
+      conversation.updatedAt = DateTime.now();
+      _moveToTop(conversation);
+      _scheduleOutgoingLine(batch);
+      notifyListeners();
+      return batch.done.future;
+    }
+    if (conversation.isEmpty) {
+      conversation.retitleFrom(prompt.isEmpty ? 'Picture' : prompt);
+    }
+    conversation.messages.add(turn);
+    return _finishUserTurn(conversation);
+  }
+
+  void _scheduleOutgoingLine(_OutgoingTexts batch) {
+    batch.timer = Timer(const Duration(milliseconds: 350), () {
+      _advanceOutgoingTexts(batch);
+    });
+  }
+
+  void _advanceOutgoingTexts(_OutgoingTexts batch, {bool finish = false}) {
+    if (!identical(_outgoingTexts, batch)) return;
+    final chat = batch.chat;
+    if (!identical(_conversationById(chat.id), chat) ||
+        !identical(_hostOf(chat), batch.host) ||
+        chat.messages.isEmpty ||
+        !identical(chat.messages.last, batch.delivered)) {
+      // A host can remove or replace its transcript outside AppState. Never
+      // revive it or append a reply after an unrelated turn.
+      _cancelOutgoingTexts();
+      notifyListeners();
+      return;
+    }
+    batch.shown = finish ? batch.ends.length : batch.shown + 1;
+    if (batch.shown == batch.ends.length) {
+      batch.timer.cancel();
+      chat.messages.last = batch.full;
+      _outgoingTexts = null;
+      // Synchronous handoff: generation claims _streaming before it publishes
+      // the placeholder. A manual group instead publishes the completed turn.
+      batch.done.complete(_finishUserTurn(chat));
+    } else {
+      batch.delivered = batch.full.copyWith(
+        content: batch.full.content.substring(0, batch.ends[batch.shown - 1]),
+      );
+      chat.messages.last = batch.delivered;
+      _scheduleOutgoingLine(batch);
+      notifyListeners();
+    }
+  }
+
+  void _cancelOutgoingTexts({bool save = false}) {
+    final batch = _outgoingTexts;
+    if (batch == null) return;
+    _outgoingTexts = null;
+    batch.timer.cancel();
+    // A Stop saves only the delivered turn. Restart/delete/restore write their
+    // own replacement and must not race an extra write of the outgoing chat.
+    batch.done.complete(
+      save ? _queueBtwSave(() => _saveChat(batch.chat)) : null,
+    );
+  }
+
+  Future<void> _finishUserTurn(Conversation conversation) async {
+    // A provider can disappear while the lines are being delivered. The user
+    // turn still landed even if there is now nobody to answer it.
+    if (_resolveProvider(presetFor(conversation), conversation: conversation) ==
+        null) {
+      notifyListeners();
+      await _saveChat(conversation);
+      return;
+    }
 
     // In a group chat nobody replies automatically: the user's turn just lands
     // and they tap a chip to pick who speaks. The exception is a chosen
@@ -5593,13 +5728,13 @@ class AppState extends ChangeNotifier {
   /// Whether a reply can be asked for right now with nothing typed — the chat
   /// has something in it and nothing is in flight.
   bool canRespondAgain(Conversation conversation) =>
-      !_streaming && conversation.messages.isNotEmpty;
+      !streaming && conversation.messages.isNotEmpty;
 
   /// Extends the newest reply: the model is handed what it has already written
   /// and whatever comes back is appended to that same turn. Nothing is replaced,
   /// so the reply survives a failed or empty continuation.
   Future<void> continueReply() async {
-    if (_streaming) return;
+    if (streaming) return;
     final conversation = active;
     final index = continuableIndex(conversation);
     if (index == null) return;
@@ -5613,7 +5748,7 @@ class AppState extends ChangeNotifier {
   /// its own. In a group the usual round-robin picks who is up next, exactly as
   /// a plain send would.
   Future<void> respondAgain() async {
-    if (_streaming) return;
+    if (streaming) return;
     final conversation = active;
     if (conversation.messages.isEmpty) return;
     await _generate(conversation, nudgeNewReply: true);
@@ -5632,7 +5767,7 @@ class AppState extends ChangeNotifier {
   /// [ChatApiException] when the request itself failed, with the same wording a
   /// failed reply carries.
   Future<String?> writeForUser({void Function(String text)? onProgress}) async {
-    if (_streaming) return null;
+    if (streaming) return null;
     final conversation = active;
     final preset = presetFor(conversation);
     final base = _resolveProvider(preset, conversation: conversation);
@@ -5916,7 +6051,7 @@ class AppState extends ChangeNotifier {
     required List<ChatMessage> messages,
     void Function(String text)? onProgress,
   }) async {
-    if (_streaming) {
+    if (streaming) {
       throw ChatApiException(
         'Something else is generating — wait for it to '
         'finish, or stop it first.',
@@ -6950,7 +7085,10 @@ class AppState extends ChangeNotifier {
     _toolProjectionCache.clear();
     final conversation = _conversationById(conversationId);
     if (conversation == null) return;
-    if (_streaming && _activeOrNull()?.id == conversation.id) return;
+    if (identical(_outgoingTexts?.chat, conversation) ||
+        (_streaming && _activeOrNull()?.id == conversation.id)) {
+      return;
+    }
     if (index < 0 || index >= conversation.messages.length) return;
     conversation.messages.removeAt(index);
     conversation.updatedAt = DateTime.now();
@@ -6973,7 +7111,10 @@ class AppState extends ChangeNotifier {
   Future<void> deleteMessagesFrom(String conversationId, int index) async {
     final conversation = _conversationById(conversationId);
     if (conversation == null) return;
-    if (_streaming && _activeOrNull()?.id == conversation.id) return;
+    if (identical(_outgoingTexts?.chat, conversation) ||
+        (_streaming && _activeOrNull()?.id == conversation.id)) {
+      return;
+    }
     if (index < 0 || index >= conversation.messages.length) return;
     conversation.messages.removeRange(index, conversation.messages.length);
     conversation.updatedAt = DateTime.now();
@@ -7066,7 +7207,7 @@ class AppState extends ChangeNotifier {
   /// action. Both replies stay on the turn, so the ‹ › control can flip between
   /// them. A no-op for a user turn, an unknown thread, or while streaming.
   Future<void> regenerateMessage(String conversationId, int index) async {
-    if (_streaming) return;
+    if (streaming) return;
     final conversation = _conversationById(conversationId);
     if (conversation == null) return;
     if (index < 0 || index >= conversation.messages.length) return;
@@ -7096,7 +7237,7 @@ class AppState extends ChangeNotifier {
     int swipeIndex,
   ) async {
     _toolProjectionCache.clear();
-    if (_streaming) return;
+    if (streaming) return;
     final conversation = _conversationById(conversationId);
     if (conversation == null) return;
     if (index < 0 || index >= conversation.messages.length) return;
@@ -8242,6 +8383,11 @@ class AppState extends ChangeNotifier {
 
   /// Aborts streaming and keeps whatever text already arrived.
   void stop() {
+    if (sendingTextLines) {
+      _cancelOutgoingTexts(save: true);
+      notifyListeners();
+      return;
+    }
     if (!_streaming) return;
     _stopRequested = true;
     _textingReplyRun = null;
@@ -8333,6 +8479,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _btwDisposed = true;
+    _cancelOutgoingTexts();
     for (final run in _btwRequests.values.toList()) {
       run.cancel();
     }

@@ -310,6 +310,39 @@ void main() {
     },
   );
 
+  test('outgoing texts finish in the Playground that sent them', () async {
+    final ordinary = state.active;
+    final session = draft();
+    final preset = Preset(id: 'draft', name: 'Draft')..temperature = 0.4;
+    preset.blockById('main')!.content = 'DETACHED_PRESET';
+    session.workspace.preset = preset;
+    final controller = controllerFor(session);
+    controller.playground.open();
+    final hosted = state.active;
+    await state.setTextingMode(hosted.id, true);
+
+    final send = state.send('First line.\nSecond line.');
+    expect(hosted.messages.last.content, 'First line.');
+    expect(requests, isEmpty);
+    controller.playground.close();
+    await send;
+
+    expectWire(requests.single, 'DETACHED_PRESET', 0.4);
+    expect(
+      messages(requests.single).last['content'],
+      'First line.\nSecond line.',
+    );
+    expect(state.active, same(ordinary));
+    expect(ordinary.messages, isEmpty);
+    expect(state.conversations, [ordinary]);
+    await controller.flush();
+    final saved = (await StudioStore(directory).read(session.id))!;
+    expect(
+      saved.playtests.single.chat.messages.last.content,
+      'The lantern is lit.',
+    );
+  });
+
   test(
     'standalone playtest and prompt sizing use the supplied preset without changing the default',
     () async {
