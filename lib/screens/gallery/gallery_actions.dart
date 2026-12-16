@@ -113,6 +113,7 @@ class _EditSheet extends StatefulWidget {
 }
 
 class _EditSheetState extends State<_EditSheet> {
+  late final _description = TextEditingController(text: widget.image.description);
   late final TextEditingController _title =
       TextEditingController(text: widget.image.title);
   late List<String> _tags = List<String>.from(widget.image.tags);
@@ -121,6 +122,7 @@ class _EditSheetState extends State<_EditSheet> {
   @override
   void dispose() {
     _title.dispose();
+    _description.dispose();
     super.dispose();
   }
 
@@ -169,6 +171,15 @@ class _EditSheetState extends State<_EditSheet> {
                 ),
               ),
               const SizedBox(height: 16),
+              TextField(
+                controller: _description,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
               TagEntryField(
                 tags: _tags,
                 onChanged: (tags) => setState(() => _tags = tags),
@@ -196,6 +207,7 @@ class _EditSheetState extends State<_EditSheet> {
                       onPressed: () => Navigator.of(context).pop(
                         widget.image.copyWith(
                           title: _title.text.trim(),
+                          description: _description.text.trim(),
                           tags: _tags,
                           characterId: _owner,
                         ),

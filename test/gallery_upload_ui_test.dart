@@ -126,16 +126,13 @@ void main() {
     // box and a numbering rule.
     expect(find.text('Name 3 pictures'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'Title'), findsNWidgets(3));
-    // The file name is offered as the hint, so a photo can be told from the next
-    // one before it has a name of its own.
-    for (final name in const ['DSC_0001.jpg', 'DSC_0002.jpg', 'DSC_0003.jpg']) {
-      expect(find.text(name), findsOneWidget, reason: name);
-    }
-
     final boxes = find.widgetWithText(TextField, 'Title');
+    expect(tester.widget<TextField>(boxes.at(2)).controller!.text, 'DSC_0003');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Description').at(1), 'Blue sky');
     await tester.enterText(boxes.at(0), 'Beach outfit');
     await tester.enterText(boxes.at(1), 'Rain, later');
-    // The third is left blank on purpose: a name is optional.
+    // The third keeps its editable default.
     await tester.pump();
 
     await tester.tap(find.byKey(const Key('gallery-upload-add')));
@@ -143,7 +140,8 @@ void main() {
     await awaitFiled(tester, state, 3);
 
     expect(state.gallery.map((i) => i.title),
-        containsAll(<String>['Beach outfit', 'Rain, later']));
+        containsAll(<String>['Beach outfit', 'Rain, later', 'DSC_0003']));
+    expect(state.gallery[1].description, 'Blue sky');
     expect(state.gallery, hasLength(3));
     // Three separate files, and none of the bytes in the preferences store.
     expect(state.gallery.map((i) => i.image).toSet(), hasLength(3));

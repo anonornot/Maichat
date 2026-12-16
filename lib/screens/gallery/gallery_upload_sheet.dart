@@ -41,10 +41,12 @@ Future<int> showGalleryUploadSheet(
     // Say so. A swallowed failure here is indistinguishable from a tap that did
     // nothing at all, which is exactly how a broken picker gets reported.
     debugPrint('MaiChat: the picture picker failed ($error)');
-    messenger.showSnackBar(SnackBar(
-      content: Text('The picture picker could not be opened: $error'),
-      duration: const Duration(seconds: 6),
-    ));
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('The picture picker could not be opened: $error'),
+        duration: const Duration(seconds: 6),
+      ),
+    );
     return 0;
   }
   // Backing out of the picker is normal and stays silent — the Photo Picker
@@ -116,15 +118,19 @@ Future<int> nameAndFilePictures(
     );
   } else {
     final missed = picked.length - added.length;
-    messenger.showSnackBar(SnackBar(
-      content: Text([
-        if (added.length == 1)
-          'Added ${added.single.displayTitle}.'
-        else
-          'Added ${added.length} pictures.',
-        if (missed > 0) '$missed could not be read.',
-      ].join(' ')),
-    ));
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          [
+            if (added.length == 1)
+              'Added ${added.single.displayTitle}.'
+            else
+              'Added ${added.length} pictures.',
+            if (missed > 0) '$missed could not be read.',
+          ].join(' '),
+        ),
+      ),
+    );
   }
   return added.length;
 }
@@ -153,17 +159,16 @@ Future<GalleryNaming?> showGalleryNamingSheet(
   required List<GalleryUpload> picked,
   String? characterId,
   List<Character> characters = const <Character>[],
-}) =>
-    showModalBottomSheet<GalleryNaming>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => _UploadSheet(
-        picked: picked,
-        characterId: characterId,
-        characters: characters,
-      ),
-    );
+}) => showModalBottomSheet<GalleryNaming>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  builder: (_) => _UploadSheet(
+    picked: picked,
+    characterId: characterId,
+    characters: characters,
+  ),
+);
 
 class _UploadSheet extends StatefulWidget {
   const _UploadSheet({
@@ -186,7 +191,12 @@ class _UploadSheetState extends State<_UploadSheet> {
   /// One controller per picture — the whole point of the sheet. A shared title
   /// with a number stuck on the end is not a name for a photo.
   late final List<TextEditingController> _titles = [
-    for (final _ in widget.picked) TextEditingController(),
+    for (final item in widget.picked)
+      TextEditingController(text: item.suggestedTitle),
+  ];
+  late final List<TextEditingController> _descriptions = [
+    for (final item in widget.picked)
+      TextEditingController(text: item.description),
   ];
 
   List<String> _tags = <String>[];
@@ -200,7 +210,7 @@ class _UploadSheetState extends State<_UploadSheet> {
 
   @override
   void dispose() {
-    for (final controller in _titles) {
+    for (final controller in _titles.followedBy(_descriptions)) {
       controller.dispose();
     }
     super.dispose();
@@ -216,14 +226,19 @@ class _UploadSheetState extends State<_UploadSheet> {
     FocusManager.instance.primaryFocus?.unfocus();
     await Future<void>.microtask(() {});
     if (!mounted) return;
-    Navigator.of(context).pop(GalleryNaming(
-      uploads: <GalleryUpload>[
-        for (var i = 0; i < widget.picked.length; i++)
-          widget.picked[i].withTitle(_titles[i].text.trim()),
-      ],
-      tags: _tags,
-      characterId: _owner,
-    ));
+    Navigator.of(context).pop(
+      GalleryNaming(
+        uploads: <GalleryUpload>[
+          for (var i = 0; i < widget.picked.length; i++)
+            widget.picked[i].withTitle(
+              _titles[i].text.trim(),
+              description: _descriptions[i].text.trim(),
+            ),
+        ],
+        tags: _tags,
+        characterId: _owner,
+      ),
+    );
   }
 
   @override
@@ -246,7 +261,9 @@ class _UploadSheetState extends State<_UploadSheet> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
               child: Text(
-                _many ? 'Name ${widget.picked.length} pictures' : 'Add a picture',
+                _many
+                    ? 'Name ${widget.picked.length} pictures'
+                    : 'Add a picture',
                 style: theme.textTheme.titleLarge,
               ),
             ),
@@ -263,6 +280,7 @@ class _UploadSheetState extends State<_UploadSheet> {
                       key: ValueKey(_titles[i]),
                       upload: widget.picked[i],
                       title: _titles[i],
+                      description: _descriptions[i],
                     ),
                   const SizedBox(height: 8),
                   const Divider(),
@@ -326,10 +344,12 @@ class _PictureRow extends StatelessWidget {
     super.key,
     required this.upload,
     required this.title,
+    required this.description,
   });
 
   final GalleryUpload upload;
   final TextEditingController title;
+  final TextEditingController description;
 
   static const double _side = 80;
 
@@ -355,30 +375,43 @@ class _PictureRow extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: TextField(
-              controller: title,
-              maxLines: 1,
-              textInputAction: TextInputAction.next,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                labelText: 'Title',
-                // Kept up on the border rather than sitting in the box, so the
-                // hint under it is readable while the box is still empty — which
-                // is the only reason the hint is there.
-                floatingLabelBehavior: FloatingLabelBehavior.always,
-                // The file name, so a picture can be told apart before it has a
-                // name of its own — and so leaving the box empty is an obvious
-                // choice rather than a mystery.
-                hintText: upload.name.isEmpty ? 'Optional' : upload.name,
-                hintMaxLines: 1,
-                // Faded well down: a file name at full strength reads as a title
-                // that has already been filled in.
-                hintStyle: TextStyle(
-                  color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+            child: Column(
+              children: [
+                TextField(
+                  controller: title,
+                  maxLines: 1,
+                  textInputAction: TextInputAction.next,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(
+                    labelText: 'Title',
+                    // Kept up on the border rather than sitting in the box, so the
+                    // hint under it is readable while the box is still empty — which
+                    // is the only reason the hint is there.
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    // The file name, so a picture can be told apart before it has a
+                    // name of its own — and so leaving the box empty is an obvious
+                    // choice rather than a mystery.
+                    hintText: upload.name.isEmpty ? 'Optional' : upload.name,
+                    hintMaxLines: 1,
+                    // Faded well down: a file name at full strength reads as a title
+                    // that has already been filled in.
+                    hintStyle: TextStyle(
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+                    ),
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
-                isDense: true,
-                border: const OutlineInputBorder(),
-              ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: description,
+                  decoration: const InputDecoration(
+                    labelText: 'Description',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -390,8 +423,7 @@ class _PictureRow extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
     final pixels = (_side * (dpr <= 0 ? 1 : dpr)).round();
-    Widget broken() =>
-        Icon(Icons.broken_image_outlined, color: scheme.outline);
+    Widget broken() => Icon(Icons.broken_image_outlined, color: scheme.outline);
     // Whatever the pick came with — the picker hands back paths, other callers
     // may hand over bytes instead.
     final bytes = upload.bytes;

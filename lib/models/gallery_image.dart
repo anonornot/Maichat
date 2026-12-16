@@ -12,6 +12,7 @@ class GalleryImage {
     required this.id,
     required this.image,
     this.title = '',
+    this.description = '',
     List<String>? tags,
     this.characterId,
     this.starred = false,
@@ -30,6 +31,7 @@ class GalleryImage {
   String image;
 
   String title;
+  String description;
   List<String> tags;
 
   /// Whose album this belongs to, by [Character.id] — or null for a picture that
@@ -63,6 +65,7 @@ class GalleryImage {
   factory GalleryImage.create({
     required String image,
     String title = '',
+    String description = '',
     List<String>? tags,
     String? characterId,
   }) =>
@@ -70,6 +73,7 @@ class GalleryImage {
         id: DateTime.now().microsecondsSinceEpoch.toString(),
         image: image,
         title: title,
+        description: description,
         tags: tags,
         characterId: characterId,
       );
@@ -84,6 +88,7 @@ class GalleryImage {
     String? id,
     String? image,
     String? title,
+    String? description,
     List<String>? tags,
     Object? characterId = _unset,
     bool? starred,
@@ -97,6 +102,7 @@ class GalleryImage {
         id: id ?? this.id,
         image: image ?? this.image,
         title: title ?? this.title,
+        description: description ?? this.description,
         tags: tags ?? List<String>.from(this.tags),
         // Sentinel so a null can be *set* (detaching a picture from its owner),
         // which a plain `?? this.characterId` could never express.
@@ -116,6 +122,7 @@ class GalleryImage {
         'id': id,
         'image': image,
         if (title.isNotEmpty) 'title': title,
+        if (description.isNotEmpty) 'description': description,
         if (tags.isNotEmpty) 'tags': tags,
         if (characterId != null) 'characterId': characterId,
         if (starred) 'starred': true,
@@ -131,6 +138,7 @@ class GalleryImage {
             DateTime.now().microsecondsSinceEpoch.toString(),
         image: (json['image'] as String? ?? '').trim(),
         title: json['title'] as String? ?? '',
+        description: json['description'] as String? ?? '',
         tags: _stringList(json['tags']),
         characterId: (json['characterId'] as String?)?.trim().isEmpty ?? true
             ? null
@@ -241,6 +249,7 @@ const GalleryZoom kDefaultGalleryZoom = GalleryZoom.pair;
 class GalleryUpload {
   const GalleryUpload({
     required this.title,
+    this.description = '',
     this.path,
     this.bytes,
     this.name = '',
@@ -249,6 +258,7 @@ class GalleryUpload {
   /// What this one picture is to be called. Blank is allowed: the gallery falls
   /// back to the date it was added.
   final String title;
+  final String description;
 
   /// Where the picture is, unread.
   final String? path;
@@ -264,7 +274,18 @@ class GalleryUpload {
   bool get isReadable =>
       (path != null && path!.isNotEmpty) || (bytes?.isNotEmpty ?? false);
 
-  GalleryUpload withTitle(String next) =>
-      GalleryUpload(title: next, path: path, bytes: bytes, name: name);
+  String get suggestedTitle {
+    if (title.trim().isNotEmpty) return title;
+    final dot = name.lastIndexOf('.');
+    return dot > 0 ? name.substring(0, dot) : name;
+  }
+
+  GalleryUpload withTitle(String next, {String? description}) => GalleryUpload(
+        title: next,
+        description: description ?? this.description,
+        path: path,
+        bytes: bytes,
+        name: name,
+      );
 }
 

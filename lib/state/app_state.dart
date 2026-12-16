@@ -4606,6 +4606,7 @@ class AppState extends ChangeNotifier {
             GalleryImage.create(
               image: ref,
               title: upload.title.trim(),
+              description: upload.description.trim(),
               tags: List<String>.from(tags),
               characterId: characterId,
             ),

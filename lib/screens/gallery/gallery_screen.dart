@@ -152,6 +152,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
       }
       if (q.isEmpty) return true;
       if (image.displayTitle.toLowerCase().contains(q)) return true;
+      if (image.description.toLowerCase().contains(q)) return true;
       if (image.tags.any((t) => t.toLowerCase().contains(q))) return true;
       final owner = state.characterById(image.characterId);
       return owner != null && owner.displayName.toLowerCase().contains(q);

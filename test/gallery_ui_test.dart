@@ -159,12 +159,17 @@ void main() {
       characters: [Character(id: 'sumire', name: 'Sumire')],
       images: [
         picture(id: 'a', title: 'Beach outfit', tags: ['summer']),
-        picture(id: 'b', title: 'Winter coat', tags: ['snow']),
+        picture(id: 'b', title: 'Winter coat', tags: ['snow'])
+          ..description = 'Blizzard',
         picture(id: 'c', title: 'Portrait', characterId: 'sumire'),
       ],
     );
     await pumpGallery(tester, state);
 
+    await tester.enterText(find.byType(SearchBar), 'blizzard');
+    await tester.pumpAndSettle();
+    expect(find.text('Winter coat'), findsOneWidget);
+    expect(find.text('Beach outfit'), findsNothing);
     await tester.enterText(find.byType(SearchBar), 'beach');
     await tester.pumpAndSettle();
     expect(find.text('Beach outfit'), findsOneWidget);
