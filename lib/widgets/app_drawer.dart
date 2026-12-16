@@ -6,6 +6,7 @@ import '../app_info.dart';
 import '../models/appearance.dart';
 import '../services/discover/discover_sources.dart';
 import '../services/update_service.dart';
+import '../screens/skins_screen.dart';
 import '../state/app_state.dart';
 import '../screens/characters_screen.dart';
 import '../screens/chats_screen.dart';
@@ -270,6 +271,11 @@ class AppDrawer extends StatelessWidget {
             label: 'Presets',
             selected: selected == DrawerSection.presets,
             onTap: () => _goPresets(context),
+          ),
+          _NavItem(
+            icon: Icons.palette_outlined,
+            label: 'Skins',
+            onTap: () => _go(context, const SkinsScreen()),
           ),
         ],
       );

@@ -3580,6 +3580,14 @@ class AppState extends ChangeNotifier {
   /// only ever a preference about how you like to fill a card in.
   CreatorVersion get creatorVersion => _viewPrefs.creatorVersion;
 
+  Future<void> setSkin(AppSkin skin) async {
+    if (_viewPrefs.skin == skin) return;
+    _viewPrefs = _viewPrefs.withSkin(skin);
+    notifyListeners();
+    if (!_writable) return;
+    await _storage.saveViewPrefs(_viewPrefs);
+  }
+
   Future<void> setCreatorVersion(CreatorVersion version) async {
     if (_viewPrefs.creatorVersion == version) return;
     _viewPrefs = _viewPrefs.withCreatorVersion(version);

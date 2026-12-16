@@ -1,3 +1,5 @@
+enum AppSkin { maichat, whatsapp, telegram, instagram }
+
 /// Which character editor "Create" and "Edit" open.
 ///
 /// The tabbed creator (v2) is the default, but the single-column form (v1) is
@@ -64,11 +66,22 @@ abstract final class BrowseSection {
 /// that is large.
 class ViewPrefs {
   const ViewPrefs({
+    this.skin = AppSkin.maichat,
     this.layouts = const <String, String>{},
     this.freeSize = const <String, bool>{},
     this.characterImageOverlay = false,
     this.creatorVersion = CreatorVersion.v2,
   });
+
+  final AppSkin skin;
+
+  ViewPrefs withSkin(AppSkin skin) => ViewPrefs(
+    skin: skin,
+    layouts: layouts,
+    freeSize: freeSize,
+    characterImageOverlay: characterImageOverlay,
+    creatorVersion: creatorVersion,
+  );
 
   /// Section name (see [BrowseSection]) to [BrowseLayout.name].
   final Map<String, String> layouts;
@@ -96,6 +109,7 @@ class ViewPrefs {
   }) => BrowseLayout.byName(layouts[section], fallback: fallback);
 
   ViewPrefs withLayout(String section, BrowseLayout layout) => ViewPrefs(
+    skin: skin,
     layouts: <String, String>{...layouts, section: layout.name},
     freeSize: freeSize,
     characterImageOverlay: characterImageOverlay,
@@ -112,6 +126,7 @@ class ViewPrefs {
       next.remove(section);
     }
     return ViewPrefs(
+      skin: skin,
       layouts: layouts,
       freeSize: next,
       characterImageOverlay: characterImageOverlay,
@@ -120,6 +135,7 @@ class ViewPrefs {
   }
 
   ViewPrefs withCharacterImageOverlay(bool enabled) => ViewPrefs(
+    skin: skin,
     layouts: layouts,
     freeSize: freeSize,
     characterImageOverlay: enabled,
@@ -127,6 +143,7 @@ class ViewPrefs {
   );
 
   ViewPrefs withCreatorVersion(CreatorVersion version) => ViewPrefs(
+    skin: skin,
     layouts: layouts,
     freeSize: freeSize,
     characterImageOverlay: characterImageOverlay,
@@ -134,6 +151,7 @@ class ViewPrefs {
   );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
+    if (skin != AppSkin.maichat) 'skin': skin.name,
     'layouts': layouts,
     if (freeSize.isNotEmpty) 'freeSize': freeSize,
     if (characterImageOverlay) 'characterImageOverlay': true,
@@ -158,6 +176,10 @@ class ViewPrefs {
       }
     }
     return ViewPrefs(
+      skin: AppSkin.values.firstWhere(
+        (v) => v.name == json['skin'],
+        orElse: () => AppSkin.maichat,
+      ),
       layouts: layouts,
       freeSize: freeSize,
       characterImageOverlay: json['characterImageOverlay'] == true,
@@ -168,6 +190,7 @@ class ViewPrefs {
   @override
   bool operator ==(Object other) =>
       other is ViewPrefs &&
+      other.skin == skin &&
       other.creatorVersion == creatorVersion &&
       other.characterImageOverlay == characterImageOverlay &&
       _same(other.layouts, layouts) &&
@@ -175,6 +198,7 @@ class ViewPrefs {
 
   @override
   int get hashCode => Object.hash(
+    skin,
     creatorVersion,
     characterImageOverlay,
     Object.hashAllUnordered(layouts.entries.map((e) => '${e.key}=${e.value}')),

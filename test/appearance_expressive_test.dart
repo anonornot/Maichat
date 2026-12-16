@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maichat/main.dart';
+import 'package:maichat/models/view_prefs.dart';
+import 'package:maichat/state/app_state.dart';
+import 'package:provider/provider.dart';
 import 'package:maichat/models/appearance.dart';
 import 'package:maichat/services/tokenizer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -93,10 +96,18 @@ void main() {
     final first = tester.widget<MaterialApp>(find.byType(MaterialApp)).theme;
     expect(first?.cardTheme.shape, isA<RoundedSuperellipseBorder>());
     // Anything that notifies rebuilds MaterialApp; the theme must not change.
-    await tester.tap(find.byTooltip('Menu'));
+    final state = tester.element(find.byType(MaterialApp)).read<AppState>();
+    await state.setCreatorVersion(CreatorVersion.v1);
     await tester.pumpAndSettle();
     final second = tester.widget<MaterialApp>(find.byType(MaterialApp)).theme;
     expect(identical(first, second), isTrue);
+    await state.setSkin(AppSkin.telegram);
+    await tester.pumpAndSettle();
+    ThemeData? theme() => tester.widget<MaterialApp>(find.byType(MaterialApp)).theme;
+    expect(theme()?.colorScheme, isNot(first?.colorScheme));
+    await state.setSkin(AppSkin.maichat);
+    await tester.pumpAndSettle();
+    expect(theme()?.colorScheme, first?.colorScheme);
   });
 
   test('the tokenizer warms up off the UI isolate and counts after', () async {

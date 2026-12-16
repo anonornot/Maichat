@@ -15,6 +15,7 @@ import 'package:provider/provider.dart';
 
 import 'app_info.dart';
 import 'models/appearance.dart';
+import 'models/view_prefs.dart';
 import 'screens/home_screen.dart';
 import 'services/avatar_store.dart';
 import 'services/backup_store.dart';
@@ -45,13 +46,15 @@ Future<void> main() async {
     BackupStore.open(),
     StudioStore.open(),
   ).wait;
-  runApp(MaiChatApp(
-    avatars: avatars,
-    embeddings: embeddings,
-    backups: backups,
-    studio: studio,
-    backgroundWarmUp: true,
-  ));
+  runApp(
+    MaiChatApp(
+      avatars: avatars,
+      embeddings: embeddings,
+      backups: backups,
+      studio: studio,
+      backgroundWarmUp: true,
+    ),
+  );
 }
 
 class MaiChatApp extends StatelessWidget {
@@ -100,6 +103,7 @@ class MaiChatApp extends StatelessWidget {
               final appearance = state.appearance;
               final themes = _themes.resolve(
                 appearance,
+                skin: state.viewPrefs.skin,
                 lightDynamic: lightDynamic,
                 darkDynamic: darkDynamic,
               );
@@ -129,11 +133,11 @@ class MaiChatApp extends StatelessWidget {
   static final _ThemeCache _themes = _ThemeCache();
 
   static ThemeMode _themeMode(AppThemeMode mode) => switch (mode) {
-        AppThemeMode.system => ThemeMode.system,
-        AppThemeMode.light => ThemeMode.light,
-        AppThemeMode.dark => ThemeMode.dark,
-        AppThemeMode.amoled => ThemeMode.dark,
-      };
+    AppThemeMode.system => ThemeMode.system,
+    AppThemeMode.light => ThemeMode.light,
+    AppThemeMode.dark => ThemeMode.dark,
+    AppThemeMode.amoled => ThemeMode.dark,
+  };
 
   /// [dynamicScheme] is the OS palette when there is one. It is harmonized so
   /// the error and container roles are nudged towards the wallpaper hue rather
@@ -154,19 +158,85 @@ class MaiChatApp extends StatelessWidget {
     ColorScheme? dynamicScheme,
     Brightness brightness,
     Color seed, {
+    AppSkin skin = AppSkin.maichat,
     bool amoled = false,
     String? fontFamily,
     bool expressive = false,
     AppPalette palette = AppPalette.tonal,
   }) {
     final variant = _variantFor(palette, expressive);
-    var scheme = dynamicScheme != null && variant == DynamicSchemeVariant.tonalSpot
+    var scheme =
+        dynamicScheme != null && variant == DynamicSchemeVariant.tonalSpot
         ? dynamicScheme.harmonized()
         : ColorScheme.fromSeed(
             seedColor: dynamicScheme?.primary ?? seed,
             brightness: brightness,
             dynamicSchemeVariant: variant,
           );
+    // Material derives cards, menus, dialogs and switches from these roles.
+    if (skin != AppSkin.maichat) {
+      scheme = ColorScheme.fromSeed(
+        brightness: brightness,
+        seedColor: switch (skin) {
+          AppSkin.whatsapp => const Color(0xFF008069),
+          AppSkin.telegram => const Color(0xFF229ED9),
+          AppSkin.instagram => const Color(0xFF4958FE),
+          AppSkin.maichat => seed,
+        },
+        dynamicSchemeVariant: DynamicSchemeVariant.vibrant,
+        error: scheme.error,
+        onError: scheme.onError,
+        errorContainer: scheme.errorContainer,
+        onErrorContainer: scheme.onErrorContainer,
+      );
+      // The inboxes use neutral surfaces, not Material's tinted seed surfaces.
+      final dark = brightness == Brightness.dark;
+      scheme = switch (skin) {
+        AppSkin.instagram => scheme.copyWith(
+          surface: dark ? const Color(0xff0c0f14) : Colors.white,
+          onSurface: dark ? Colors.white : Colors.black,
+          onSurfaceVariant: dark
+              ? const Color(0xffa8adb6)
+              : const Color(0xff65686e),
+          surfaceContainerHigh: dark
+              ? const Color(0xff25282d)
+              : const Color(0xfff4f5f7),
+          primary: dark ? const Color(0xff708dff) : const Color(0xff4958fe),
+          onPrimary: dark ? Colors.black : Colors.white,
+          primaryContainer: dark
+              ? const Color(0xff25282d)
+              : const Color(0xfff4f5f7),
+          onPrimaryContainer: dark ? Colors.white : Colors.black,
+          outlineVariant: dark
+              ? const Color(0xff262a30)
+              : const Color(0xffeeeeee),
+        ),
+        AppSkin.whatsapp => scheme.copyWith(
+          surface: dark ? const Color(0xff0b1014) : Colors.white,
+          surfaceContainerHigh: dark
+              ? const Color(0xff23282c)
+              : const Color(0xfff6f5f3),
+          onSurface: dark ? const Color(0xffe9edef) : const Color(0xff101518),
+          onSurfaceVariant: dark
+              ? const Color(0xff999fa3)
+              : const Color(0xff596064),
+          primaryContainer: dark
+              ? const Color(0xff103629)
+              : const Color(0xffd8fdd2),
+          onPrimaryContainer: dark
+              ? const Color(0xff34bd70)
+              : const Color(0xff207956),
+        ),
+        AppSkin.telegram => scheme.copyWith(
+          surface: dark ? const Color(0xff1d2733) : Colors.white,
+          surfaceContainer: dark ? const Color(0xff25303c) : Colors.white,
+          surfaceContainerHigh: dark
+              ? const Color(0xff2e3844)
+              : const Color(0xfff2f2f2),
+        ),
+        AppSkin.maichat => scheme,
+      };
+    }
     if (amoled && brightness == Brightness.dark) {
       scheme = scheme.copyWith(
         surface: const Color(0xFF000000),
@@ -194,20 +264,32 @@ class MaiChatApp extends StatelessWidget {
       ),
     );
     final themed = expressive ? _expressive(base, scheme) : base;
-    return _withFont(themed, fontFamily);
+    if (skin == AppSkin.maichat) return _withFont(themed, fontFamily);
+    return _withFont(
+      themed.copyWith(
+        inputDecorationTheme: themed.inputDecorationTheme.copyWith(
+          filled: true,
+          fillColor: scheme.surfaceContainerLow,
+        ),
+      ),
+      fontFamily,
+    );
   }
 
   /// Expressive asks for the playful variant unless the user picked one.
-  static DynamicSchemeVariant _variantFor(AppPalette palette, bool expressive) =>
-      switch (palette) {
-        AppPalette.tonal => expressive
-            ? DynamicSchemeVariant.expressive
-            : DynamicSchemeVariant.tonalSpot,
-        AppPalette.vibrant => DynamicSchemeVariant.vibrant,
-        AppPalette.expressive => DynamicSchemeVariant.expressive,
-        AppPalette.fidelity => DynamicSchemeVariant.fidelity,
-        AppPalette.neutral => DynamicSchemeVariant.neutral,
-      };
+  static DynamicSchemeVariant _variantFor(
+    AppPalette palette,
+    bool expressive,
+  ) => switch (palette) {
+    AppPalette.tonal =>
+      expressive
+          ? DynamicSchemeVariant.expressive
+          : DynamicSchemeVariant.tonalSpot,
+    AppPalette.vibrant => DynamicSchemeVariant.vibrant,
+    AppPalette.expressive => DynamicSchemeVariant.expressive,
+    AppPalette.fidelity => DynamicSchemeVariant.fidelity,
+    AppPalette.neutral => DynamicSchemeVariant.neutral,
+  };
 
   /// The Material 3 Expressive layer over [base].
   ///
@@ -237,8 +319,10 @@ class MaiChatApp extends StatelessWidget {
         labelLarge: emphasise(text.labelLarge, FontWeight.w600),
       ),
       appBarTheme: base.appBarTheme.copyWith(
-        titleTextStyle: emphasise(text.titleLarge, FontWeight.w700)
-            ?.copyWith(color: scheme.onSurface),
+        titleTextStyle: emphasise(
+          text.titleLarge,
+          FontWeight.w700,
+        )?.copyWith(color: scheme.onSurface),
       ),
       cardTheme: CardThemeData(
         shape: squircle(24),
@@ -325,8 +409,10 @@ class MaiChatApp extends StatelessWidget {
       final textTheme = GoogleFonts.getTextTheme(fontFamily, base.textTheme);
       return base.copyWith(
         textTheme: textTheme,
-        primaryTextTheme:
-            GoogleFonts.getTextTheme(fontFamily, base.primaryTextTheme),
+        primaryTextTheme: GoogleFonts.getTextTheme(
+          fontFamily,
+          base.primaryTextTheme,
+        ),
       );
     } catch (_) {
       return base;
@@ -350,6 +436,7 @@ class MaiChatApp extends StatelessWidget {
 
 /// Holds the last pair of themes built and what they were built from.
 class _ThemeCache {
+  AppSkin? _skin;
   Appearance? _appearance;
   ColorScheme? _lightDynamic;
   ColorScheme? _darkDynamic;
@@ -357,11 +444,13 @@ class _ThemeCache {
 
   ({ThemeData light, ThemeData dark}) resolve(
     Appearance appearance, {
+    required AppSkin skin,
     ColorScheme? lightDynamic,
     ColorScheme? darkDynamic,
   }) {
     final cached = _themes;
     if (cached != null &&
+        skin == _skin &&
         appearance == _appearance &&
         identical(lightDynamic, _lightDynamic) &&
         identical(darkDynamic, _darkDynamic)) {
@@ -374,6 +463,7 @@ class _ThemeCache {
         wanted ? lightDynamic : null,
         Brightness.light,
         seed,
+        skin: skin,
         fontFamily: appearance.fontFamily,
         expressive: appearance.expressive,
         palette: appearance.palette,
@@ -383,11 +473,13 @@ class _ThemeCache {
         Brightness.dark,
         seed,
         amoled: appearance.mode == AppThemeMode.amoled,
+        skin: skin,
         fontFamily: appearance.fontFamily,
         expressive: appearance.expressive,
         palette: appearance.palette,
       ),
     );
+    _skin = skin;
     _appearance = appearance;
     _lightDynamic = lightDynamic;
     _darkDynamic = darkDynamic;

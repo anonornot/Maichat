@@ -117,6 +117,7 @@ flutter:
   #   - images/a_dot_ham.jpeg
   assets:
     - assets/brand/
+    - assets/chat/doodles.png
     # The Character Studio's starter skills (Agent Skills format), copied into
     # the Studio folder on first run. Flutter does not recurse into asset
     # folders, so each skill's folder is listed.

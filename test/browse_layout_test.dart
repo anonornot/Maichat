@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maichat/main.dart';
 import 'package:maichat/models/character.dart';
 import 'package:maichat/models/lorebook.dart';
 import 'package:maichat/models/scenario.dart';
@@ -30,6 +31,51 @@ void main() {
     await state.init();
     return state;
   }
+
+  test(
+    'skin survives other preferences and restores the saved appearance',
+    () async {
+      final state = await ready();
+      final appearance = state.appearance;
+      expect(state.viewPrefs.skin, AppSkin.maichat);
+      expect(ViewPrefs.fromJson({'skin': 'unknown'}).skin, AppSkin.maichat);
+      await state.setSkin(AppSkin.telegram);
+      await state.setBrowseLayout(BrowseSection.characters, BrowseLayout.list);
+      await state.setCreatorVersion(CreatorVersion.v1);
+      final restored = await ready();
+      expect(restored.viewPrefs.skin, AppSkin.telegram);
+      await restored.setSkin(AppSkin.maichat);
+      final reset = await ready();
+      expect(reset.viewPrefs.skin, AppSkin.maichat);
+      expect(reset.appearance, appearance);
+      expect(reset.creatorVersion, CreatorVersion.v1);
+      expect(reset.browseLayout(BrowseSection.characters), BrowseLayout.list);
+    },
+  );
+
+  test('skin palettes have distinct accents and readable text', () {
+    for (final brightness in Brightness.values) {
+      final accents = <Color>{};
+      for (final skin in AppSkin.values) {
+        final scheme = MaiChatApp.themeFor(
+          null,
+          brightness,
+          Colors.orange,
+          skin: skin,
+        ).colorScheme;
+        accents.add(scheme.primary);
+        for (final (a, b) in [
+          (scheme.primary, scheme.onPrimary),
+          (scheme.surface, scheme.onSurface),
+        ]) {
+          final ratio =
+              (a.computeLuminance() + 0.05) / (b.computeLuminance() + 0.05);
+          expect(ratio > 1 ? ratio : 1 / ratio, greaterThanOrEqualTo(4.5));
+        }
+      }
+      expect(accents, hasLength(AppSkin.values.length));
+    }
+  });
 
   Widget host(AppState state, Widget screen) =>
       ChangeNotifierProvider<AppState>.value(

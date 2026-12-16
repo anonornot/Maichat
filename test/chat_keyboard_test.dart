@@ -4,6 +4,7 @@ import 'package:maichat/models/character.dart';
 import 'package:maichat/models/chat_interface.dart';
 import 'package:maichat/models/message.dart';
 import 'package:maichat/models/provider.dart';
+import 'package:maichat/models/view_prefs.dart';
 import 'package:maichat/screens/chat_screen.dart';
 import 'package:maichat/services/chat_client.dart';
 import 'package:maichat/state/app_state.dart';
@@ -176,11 +177,12 @@ void main() {
     );
   });
 
-  {
+  for (final skin in AppSkin.values) {
     testWidgets(
-      'the expressive keyboard lifts the thread and composer together',
+      'the expressive keyboard lifts the thread and composer together: $skin',
       (tester) async {
         final state = await boot();
+        await state.setSkin(skin);
         // Default is the expressive composer, but pin it so the intent is on the page.
         await state.updateChatInterface(
           state.chatInterface.copyWith(composerStyle: ComposerStyle.expressive),
@@ -254,11 +256,12 @@ void main() {
     );
   }
 
-  {
-    testWidgets('edited turn clears the pinned header after IME lift', (
+  for (final skin in AppSkin.values) {
+    testWidgets('edited turn clears the pinned header after IME lift: $skin', (
       tester,
     ) async {
       final state = await boot();
+      await state.setSkin(skin);
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(412, 800);
       addTearDown(tester.view.reset);
