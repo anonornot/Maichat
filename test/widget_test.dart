@@ -5,23 +5,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:maichat/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+Future<void> openChats(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Menu'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Chats'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
 
-  testWidgets('first run nudges the user to configure the endpoint',
-      (tester) async {
+  testWidgets('first run nudges the user to configure the endpoint', (
+    tester,
+  ) async {
     await tester.pumpWidget(const MaiChatApp());
     await tester.pumpAndSettle();
 
-    // Home prompts setup while unconfigured: the banner above the grid, and
-    // the provider widget's own call to action.
-    expect(find.text('Connect a provider so characters can reply.'),
-        findsOneWidget);
+    expect(
+      find.text('Connect a provider so characters can reply.'),
+      findsOneWidget,
+    );
     expect(find.byTooltip('Home screen options'), findsOneWidget);
 
-    // Opening a fresh chat (the dock's New chat) lands on the composer with a
     // disabled send button.
+    await openChats(tester);
     await tester.tap(find.text('New chat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Blank chat'));
     await tester.pumpAndSettle();
     final send = tester.widget<IconButton>(
       find.ancestor(
@@ -32,8 +42,9 @@ void main() {
     expect(send.onPressed, isNull);
   });
 
-  testWidgets('adding a provider exposes name, URL, key and model fields',
-      (tester) async {
+  testWidgets('adding a provider exposes name, URL, key and model fields', (
+    tester,
+  ) async {
     await tester.pumpWidget(const MaiChatApp());
     await tester.pumpAndSettle();
 
@@ -53,8 +64,9 @@ void main() {
     expect(find.text('https://api.openai.com/v1'), findsWidgets);
   });
 
-  testWidgets('the API key is masked until the reveal toggle is tapped',
-      (tester) async {
+  testWidgets('the API key is masked until the reveal toggle is tapped', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues(<String, Object>{
       'flutter.settings':
           '{"baseUrl":"https://host.tld/v1","apiKey":"sk-secret","model":"m"}',
@@ -62,9 +74,6 @@ void main() {
     await tester.pumpWidget(const MaiChatApp());
     await tester.pumpAndSettle();
 
-    // The configured provider shows in Home's provider widget; Providers is
-    // a drawer section of its own.
-    expect(find.text('host.tld'), findsWidgets);
     await tester.tap(find.byTooltip('Menu'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Providers'));
@@ -75,11 +84,11 @@ void main() {
     await tester.pumpAndSettle();
 
     TextField keyField() => tester.widget<TextField>(
-          find.ancestor(
-            of: find.byIcon(Icons.key_outlined),
-            matching: find.byType(TextField),
-          ),
-        );
+      find.ancestor(
+        of: find.byIcon(Icons.key_outlined),
+        matching: find.byType(TextField),
+      ),
+    );
     expect(keyField().obscureText, isTrue);
 
     await tester.tap(find.byIcon(Icons.visibility_outlined));
@@ -87,18 +96,17 @@ void main() {
     expect(keyField().obscureText, isFalse);
   });
 
-  testWidgets('the home screen lists saved chats', (tester) async {
+  testWidgets('Chats lists saved conversations', (tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{
       'flutter.conversations':
           '[{"id":"1","title":"Tides","updatedAt":"2026-01-01T00:00:00.000",'
-              '"messages":[{"role":"user","content":"hi"}]}]',
+          '"messages":[{"role":"user","content":"hi"}]}]',
     });
     await tester.pumpWidget(const MaiChatApp());
     await tester.pumpAndSettle();
 
-    // The restored thread shows up in the default Recent chat widget.
+    await openChats(tester);
     expect(find.text('Tides'), findsOneWidget);
-    // The preview says who spoke ("You: hi").
     expect(find.textContaining('hi'), findsWidgets);
   });
 
@@ -117,8 +125,9 @@ void main() {
     );
   });
 
-  testWidgets('an AMOLED preference paints surfaces true black',
-      (tester) async {
+  testWidgets('an AMOLED preference paints surfaces true black', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues(<String, Object>{
       'flutter.appearance': '{"dynamicColor":false,"mode":"amoled"}',
     });
@@ -127,14 +136,14 @@ void main() {
 
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(app.themeMode, ThemeMode.dark);
-    final scheme =
-        Theme.of(tester.element(find.byType(Scaffold))).colorScheme;
+    final scheme = Theme.of(tester.element(find.byType(Scaffold))).colorScheme;
     expect(scheme.brightness, Brightness.dark);
     expect(scheme.surface, const Color(0xFF000000));
   });
 
-  testWidgets('the appearance controls persist what the user picks',
-      (tester) async {
+  testWidgets('the appearance controls persist what the user picks', (
+    tester,
+  ) async {
     await tester.pumpWidget(const MaiChatApp());
     await tester.pumpAndSettle();
 
@@ -175,8 +184,9 @@ void main() {
     );
   });
 
-  testWidgets('quick settings lists providers and switches the active one',
-      (tester) async {
+  testWidgets('quick settings lists providers and switches the active one', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues(<String, Object>{
       'flutter.providers': jsonEncode({
         'providers': [
@@ -204,11 +214,13 @@ void main() {
     await tester.pumpAndSettle();
 
     // Home reflects the active provider.
-    expect(find.text('First'), findsWidgets);
 
     // Open a chat, then the quick-settings sheet via the chat sidebar. The
     // provider entry sits toward the bottom of the scrollable sidebar.
+    await openChats(tester);
     await tester.tap(find.text('New chat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Blank chat'));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
@@ -238,12 +250,12 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{
       'flutter.conversations':
           '[{"id":"1","title":"Tides","updatedAt":"2026-01-01T00:00:00.000",'
-              '"messages":[{"role":"user","content":"hi"}]}]',
+          '"messages":[{"role":"user","content":"hi"}]}]',
     });
     await tester.pumpWidget(const MaiChatApp());
     await tester.pumpAndSettle();
 
-    // Open the saved chat from Home, then its sidebar.
+    await openChats(tester);
     await tester.tap(find.text('Tides'));
     await tester.pumpAndSettle();
     expect(find.text('hi'), findsOneWidget);

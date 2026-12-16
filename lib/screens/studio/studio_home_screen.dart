@@ -6,6 +6,7 @@ import '../../models/studio.dart';
 import '../../services/studio/studio_controller.dart';
 import '../../services/studio/studio_store.dart';
 import '../../state/app_state.dart';
+import '../../widgets/character_start_picker.dart';
 import '../../widgets/character_avatar.dart';
 import 'studio_screen.dart';
 import 'studio_settings_page.dart';
@@ -104,9 +105,15 @@ class _StudioHomeScreenState extends State<StudioHomeScreen> {
   Future<void> _create() async {
     final store = _store;
     if (store == null) return;
-    final session = newStudioSession();
+    final choice = await pickStartingCharacter(context,
+        title: 'New session', blankLabel: 'Blank session');
+    if (!mounted || choice == null) return;
+    final character = choice.character;
+    final session = character == null
+        ? newStudioSession()
+        : studioSessionFor(context.read<AppState>(), character);
     await store.save(session);
-    await _open(session);
+    if (mounted) await _open(session);
   }
 
   Future<void> _delete(StudioSession session) async {

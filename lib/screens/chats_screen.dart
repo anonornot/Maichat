@@ -6,6 +6,7 @@ import '../services/chat_graph.dart';
 import '../services/chat_client.dart';
 import '../state/app_state.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/character_start_picker.dart';
 import 'chat_export.dart';
 import 'chat_graph_screen.dart';
 import 'chat_import.dart';
@@ -45,14 +46,25 @@ class _ChatsScreenState extends State<ChatsScreen> {
     _pushChat(context);
   }
 
-  void _newChat(BuildContext context, AppState state) {
-    state.newConversation();
+  Future<void> _newChat(BuildContext context, AppState state) async {
+    final choice = await pickStartingCharacter(
+      context,
+      title: 'New chat',
+      blankLabel: 'Blank chat',
+    );
+    if (!context.mounted || choice == null) return;
+    final character = choice.character;
+    if (character == null) {
+      state.newConversation();
+    } else {
+      state.startChatWithCharacter(character);
+    }
     _pushChat(context);
   }
 
-  void _pushChat(BuildContext context) => Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => const ChatScreen()),
-      );
+  void _pushChat(BuildContext context) => Navigator.of(
+    context,
+  ).push(MaterialPageRoute<void>(builder: (_) => const ChatScreen()));
 
   /// Whether [c] answers the current query. A chat is looked for by what was
   /// said in it as much as by what it is called, so the turns are searched too —

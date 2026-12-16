@@ -7,6 +7,7 @@ import '../../services/studio/studio_controller.dart';
 import '../../services/studio/studio_store.dart';
 import '../../services/studio/studio_tools.dart' show studioAgentTypeLabel;
 import '../../state/app_state.dart';
+import '../../widgets/character_start_picker.dart';
 import 'shell/actions_capsule.dart';
 import 'shell/area_pages.dart';
 import 'shell/area_capsule.dart';
@@ -134,7 +135,13 @@ class _StudioScreenState extends State<StudioScreen> {
 
   /// `/new`: a fresh session, in this one's place.
   Future<void> _newSession() async {
-    final session = newStudioSession();
+    final choice = await pickStartingCharacter(context,
+        title: 'New session', blankLabel: 'Blank session');
+    if (!mounted || choice == null) return;
+    final character = choice.character;
+    final session = character == null
+        ? newStudioSession()
+        : studioSessionFor(context.read<AppState>(), character);
     await widget.store.save(session);
     if (!mounted) return;
     await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(

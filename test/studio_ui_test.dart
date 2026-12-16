@@ -8,6 +8,7 @@ import 'package:maichat/models/chat_interface.dart';
 import 'package:maichat/models/lorebook.dart';
 import 'package:maichat/models/studio.dart';
 import 'package:maichat/screens/character_actions.dart';
+import 'package:maichat/screens/chats_screen.dart';
 import 'package:maichat/screens/studio/shell/shell_format.dart';
 import 'package:maichat/screens/studio/studio_changes_view.dart';
 import 'package:maichat/screens/studio/studio_draft_view.dart';
@@ -18,6 +19,16 @@ import 'package:maichat/services/studio/studio_store.dart';
 import 'package:maichat/state/app_state.dart';
 import 'package:provider/provider.dart' hide Provider;
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _TestStore extends StudioStore {
+  _TestStore(super.directory);
+
+  @override
+  Future<List<StudioSession>> list() async => [];
+
+  @override
+  Future<void> save(StudioSession session) async {}
+}
 
 /// The Studio's shell, over a session seeded the way a finished run leaves one:
 /// a request, the agent's words, its tool calls and their results — and, where
@@ -632,15 +643,56 @@ void main() {
   testWidgets('the session list starts empty and offers a first session',
       (tester) async {
     final state = await boot();
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
-        host(state, StudioHomeScreen(store: StudioStore(dir))),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
-    await tester.pump();
+    await tester.pumpWidget(host(state, StudioHomeScreen(store: _TestStore(dir))));
+    await tester.pumpAndSettle();
     expect(find.text('Describe a character, get one'), findsOneWidget);
-    expect(find.text('New session'), findsOneWidget);
+    await state.saveCharacter(Character(id: 'pick', name: 'Keeper'));
+    await tester.tap(find.text('New session'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keeper'));
+    await tester.pumpAndSettle();
+    final session = tester.widget<StudioScreen>(find.byType(StudioScreen)).session;
+    expect(session.sourceCharacterId, 'pick');
+    expect(session.workspace.character, isNot(same(state.characterById('pick'))));
+  });
+
+  testWidgets('Chats picker cancels, searches and seeds a greeting', (tester) async {
+    final state = await boot();
+    await state.saveCharacter(Character(id: 'pick', name: 'Keeper', firstMes: 'Welcome'));
+    await tester.pumpWidget(host(state, const ChatsScreen()));
+    final count = state.conversations.length;
+    await tester.tap(find.text('New chat'));
+    await tester.pumpAndSettle();
+    expect(find.text('Blank chat'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(state.conversations.length, count);
+    await tester.tap(find.text('New chat'));
+    await tester.pumpAndSettle();
+    final field = find.descendant(of: find.byType(Dialog), matching: find.byType(TextField));
+    await tester.enterText(field, 'missing');
+    await tester.pump();
+    expect(find.text('Keeper'), findsNothing);
+    await tester.enterText(field, 'KEEp');
+    await tester.pump();
+    await tester.tap(find.text('Keeper'));
+    await tester.pumpAndSettle();
+    expect(state.active.characterId, 'pick');
+    expect(state.active.messages.first.content, 'Welcome');
+  });
+
+  testWidgets('Studio /new can be cancelled without replacing the session', (tester) async {
+    final state = await boot();
+    final session = seeded();
+    await open(tester, state, session);
+    await tester.enterText(find.byKey(const Key('studio-composer-field')), '/new');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('studio-send')));
+    await tester.pumpAndSettle();
+    expect(find.text('Blank session'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<StudioScreen>(find.byType(StudioScreen)).session, same(session));
   });
 
   test('characters can be opened in the Studio from their menu', () {
