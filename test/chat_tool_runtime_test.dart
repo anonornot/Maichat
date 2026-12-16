@@ -18,6 +18,7 @@ void main() {
         'define_tracker',
         'update_tracker',
         'set_prompt_injection',
+        'search_gallery',
         'generate_image',
         'list_tools',
         'save_tool',

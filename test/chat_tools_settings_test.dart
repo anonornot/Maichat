@@ -103,7 +103,7 @@ void main() {
       await tester.pumpWidget(_host(state));
       await tester.pumpAndSettle();
 
-      // Ten shipped built-ins, all visible with the default search/tags. The
+      // Eleven shipped built-ins, all visible with the default search/tags. The
       // list builds lazily and the helper only scrolls downward, so the
       // position resets to the top before each lookup.
       final expected = [
@@ -113,6 +113,7 @@ void main() {
         'define_tracker',
         'update_tracker',
         'set_prompt_injection',
+        'search_gallery',
         'generate_image',
         'list_tools',
         'save_tool',

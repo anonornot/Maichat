@@ -354,6 +354,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final _frozenTails = <int, ChatMessage>{};
 
   /// Bubbles already built, by message position — see [_CachedBubble].
+  Map<String, String> _gallerySnapshot = const {};
   final Map<int, _CachedBubble> _bubbles = <int, _CachedBubble>{};
 
   /// A cap on [_bubbles]; a screenful is well under this, and going over means a
@@ -1500,6 +1501,17 @@ class _ChatScreenState extends State<ChatScreen> {
     // A cosmetic (display-only) regex pass, when any rule wants one. Null lets
     // every bubble draw its stored text directly. The fingerprint rides in each
     // bubble's cache signature so editing a rule refreshes the thread.
+    // Share a stable snapshot across visible turns and streaming frames.
+    Map<String, String> scopedPictures() {
+      final refs = {
+        for (final picture in state.inlineGalleryFor(conversation))
+          picture.id: picture.image,
+      };
+      if (!mapEquals(refs, _gallerySnapshot)) _gallerySnapshot = refs;
+      return _gallerySnapshot;
+    }
+
+    late final inlineGallery = scopedPictures();
     final regexDisplay = state.regexDisplayTransform(conversation);
     final regexToken = regexDisplay == null
         ? null
@@ -1587,6 +1599,11 @@ class _ChatScreenState extends State<ChatScreen> {
         final firstInGroup = msgIndex == 0 || !sameSpeaker(msgIndex - 1);
         final lastInGroup = isLast || !sameSpeaker(msgIndex + 1);
         final popToken = _popTokens[msgIndex];
+        final gallery =
+            message.role == 'assistant' &&
+                (regexDisplay != null || message.content.contains('{{image:'))
+            ? inlineGallery
+            : const <String, String>{};
         final textingRun = state.textingReplyRun;
         final textingTarget =
             identical(textingRun?.conversation, conversation) &&
@@ -1600,6 +1617,7 @@ class _ChatScreenState extends State<ChatScreen> {
           if (paced || receiving) textingRun!.token,
           if (paced) _texting.visibleLines,
           receiving,
+          gallery,
           skin,
           isLast,
           firstInGroup,
@@ -1645,6 +1663,7 @@ class _ChatScreenState extends State<ChatScreen> {
         Widget buildTurn(int? visibleLines) {
           final bubble = MessageBubble(
             textingVisibleLines: visibleLines,
+            inlineGallery: gallery,
             firstInGroup: firstInGroup,
             lastInGroup: lastInGroup,
             popToken: popToken,

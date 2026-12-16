@@ -79,7 +79,9 @@ class FolderIO {
       'formatVersion': _folderFormatVersion,
       'folder': folder.toJson(),
       'items': <String, dynamic>{
-        'characters': characters.map((item) => item.toJson()).toList(),
+        'characters': characters
+            .map((item) => item.toJson()..remove('inlineImages'))
+            .toList(),
         'lorebooks': lorebooks.map((item) => item.toJson()).toList(),
         'scenarios': scenarios.map((item) => item.toJson()).toList(),
         'presets': presets.map((item) => item.toJson()).toList(),
@@ -202,7 +204,8 @@ class FolderIO {
 
     for (final raw in _jsonList(items['characters'])) {
       _rewriteCharacterPictures(raw, rewritten);
-      final item = Character.fromJson(raw);
+      // Sharing metadata with a provider requires local consent.
+      final item = Character.fromJson(raw)..inlineImages = false;
       if (state.characterById(item.id) == null) await state.addCharacter(item);
     }
     for (final raw in _jsonList(items['lorebooks'])) {

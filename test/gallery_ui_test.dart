@@ -149,6 +149,9 @@ void main() {
     expect(find.text('Hers'), findsOneWidget);
     expect(find.text('Someone elses'), findsNothing);
     expect(find.text('Nobodys'), findsNothing);
+    await tester.tap(find.text('Inline images'));
+    await tester.pumpAndSettle();
+    expect(state.characterById('sumire')!.inlineImages, isTrue);
     // An album has no character filter — everything in it has one owner.
     expect(find.text('Everyone'), findsNothing);
   });

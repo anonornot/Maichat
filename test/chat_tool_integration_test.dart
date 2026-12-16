@@ -10,6 +10,7 @@ import 'package:maichat/models/conversation.dart';
 import 'package:maichat/models/message.dart';
 import 'package:maichat/models/provider.dart';
 import 'package:maichat/models/preset.dart';
+import 'package:maichat/models/gallery_image.dart';
 import 'package:maichat/models/image_gen.dart';
 import 'package:maichat/services/avatar_store.dart';
 import 'package:maichat/services/image_client.dart';
@@ -17,6 +18,18 @@ import 'package:maichat/services/storage.dart';
 import 'package:maichat/services/chat_codec.dart';
 import 'package:maichat/state/app_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _GalleryState extends AppState {
+  @override
+  List<GalleryImage> inlineGalleryFor(Conversation conversation) => [
+    GalleryImage(
+      id: 'scene1',
+      image: 'local:private.jpg',
+      title: 'Morning',
+      description: 'Sunrise over water',
+    ),
+  ];
+}
 
 class _Images extends ImageClient {
   int count = 0;
@@ -75,7 +88,7 @@ void main() {
   Directory? pictureDirectory;
   Storage? storage;
 
-  Future<void> boot() async {
+  Future<void> boot({AppState? fixture}) async {
     SharedPreferences.setMockInitialValues({});
     requests = [];
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -260,11 +273,15 @@ void main() {
       }
       await request.response.close();
     });
-    state = AppState(
-      storage: storage,
-      imageClient: imageClient,
-      avatars: pictureDirectory == null ? null : AvatarStore(pictureDirectory!),
-    );
+    state =
+        fixture ??
+        AppState(
+          storage: storage,
+          imageClient: imageClient,
+          avatars: pictureDirectory == null
+              ? null
+              : AvatarStore(pictureDirectory!),
+        );
     await state.init();
     await state.addProvider(
       Provider(
@@ -315,6 +332,55 @@ void main() {
     pictureDirectory?.deleteSync(recursive: true);
     if (pictureDirectory != null) avatarDirectory = null;
   });
+
+  test('search_gallery sends metadata and a marker, not the file', () async {
+    await boot(fixture: _GalleryState());
+    calls = [
+      const ToolCall(
+        id: 'lookup',
+        name: 'search_gallery',
+        arguments: {'query': 'sunrise'},
+      ),
+    ];
+    await state.send('Show the dawn.');
+    expect(requests, hasLength(2));
+    expect(jsonEncode(requests.first['tools']), contains('search_gallery'));
+    final result = (requests.last['messages'] as List).singleWhere(
+      (m) => m['role'] == 'tool',
+    );
+    expect(jsonDecode(result['content'] as String), [
+      {
+        'title': 'Morning',
+        'description': 'Sunrise over water',
+        'marker': '{{image:scene1}}',
+      },
+    ]);
+    expect(jsonEncode(requests), isNot(contains('private.jpg')));
+  });
+
+  for (final disabled in [false, true]) {
+    test(
+      'search_gallery omitted when ${disabled ? "disabled" : "empty"}',
+      () async {
+        await boot(fixture: disabled ? _GalleryState() : null);
+        if (disabled) {
+          await state.saveChatToolConfig(
+            const ChatToolConfig(
+              enabled: true,
+              disabledTools: ['search_gallery'],
+            ),
+            conversationId: state.active.id,
+          );
+        }
+        calls = [];
+        await state.send('Hello');
+        expect(
+          jsonEncode(requests.single['tools']),
+          isNot(contains('search_gallery')),
+        );
+      },
+    );
+  }
 
   for (final scoped in [false, true]) {
     test(

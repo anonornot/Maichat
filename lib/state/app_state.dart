@@ -52,6 +52,7 @@ import '../services/embedding_index.dart';
 import '../services/embedding_store.dart';
 import '../services/foreign_backup.dart';
 import '../services/gallery_group.dart';
+import '../services/inline_gallery.dart';
 import '../services/image_client.dart';
 import '../services/image_ratio_cache.dart';
 import '../services/jank_logger.dart';
@@ -4517,6 +4518,16 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  /// Album consent belongs to the saved owner, not a per-chat definition.
+  List<GalleryImage> inlineGalleryFor(Conversation conversation) {
+    final owners = conversation.memberIds
+        .where((id) => characterById(id)?.inlineImages == true)
+        .toSet();
+    if (owners.isEmpty) return const [];
+    return _gallery.where((picture) => owners.contains(picture.characterId) &&
+        picture.image.startsWith('local:')).toList();
+  }
+
   /// The pictures filed under [characterId], newest first. A null [characterId]
   /// asks for the unattached ones, not for everything — [gallery] is everything.
   List<GalleryImage> galleryFor(String? characterId) => sortImages(
@@ -5951,6 +5962,7 @@ class AppState extends ChangeNotifier {
       providerOverride: thread == null ? null : base,
       toolsEnabled: thread?.toolsEnabled,
       leadingSystemOverride: thread?.systemPrompt,
+      sideChat: true,
     );
     final source = _btwSource(assembled.messages, thread);
     final side = btwHistory(_btwPriorTurns(thread, sideHistory));
@@ -7573,6 +7585,7 @@ class AppState extends ChangeNotifier {
     Provider? providerOverride,
     bool? toolsEnabled,
     String? leadingSystemOverride,
+    bool sideChat = false,
   }) {
     final customSystem = leadingSystemOverride?.trim() ?? '';
     final preset = presetFor(conversation);
@@ -7642,20 +7655,19 @@ class AppState extends ChangeNotifier {
         : impersonation.userPersona(
             charName: character?.displayName ?? 'the character',
           );
+    final tools = useTools ? _availableChatTools(conversation) : const <ChatToolDefinition>[];
     final toolReserve = useTools
-        ? _tokenizer.estimate(
-                jsonEncode(
-                  _availableChatTools(
-                    conversation,
-                  ).map((d) => d.spec.parameters).toList(),
-                ),
-              ) +
-              256
+        ? _tokenizer.estimate(jsonEncode(tools.map((d) => d.spec.parameters).toList())) + 256
         : 0;
-    final maxContext = max(
-      256,
-      _effectiveMaxContext(preset, model) - toolReserve,
+    final contextBudget = max(256, _effectiveMaxContext(preset, model) - toolReserve);
+    final galleryPrompt = sideChat ? '' : inlineGalleryPrompt(
+      inlineGalleryFor(conversation), input,
+      searchable: tools.any((d) => d.name == 'search_gallery'),
+      estimate: _tokenizer.estimate,
+      budget: min(1024, contextBudget ~/ 8),
     );
+    final galleryReserve = galleryPrompt.isEmpty ? 0 : _tokenizer.estimate(galleryPrompt) + 4;
+    final maxContext = contextBudget - galleryReserve;
 
     // Which of the three scenarios this turn runs under, resolved once here so
     // the marker block, the fallbacks below and the inspectors all agree.
@@ -7709,6 +7721,8 @@ class AppState extends ChangeNotifier {
         ),
       );
     }
+
+    addPrefix('Inline images', galleryPrompt);
 
     // Group chats speak in one thread of many voices, so every turn is labelled
     // with its speaker ("Name: …") — the shape SillyTavern uses for groups — and
@@ -8024,7 +8038,7 @@ class AppState extends ChangeNotifier {
       params: params,
       sections: sections,
       totalTokens: total,
-      maxContext: maxContext + toolReserve,
+      maxContext: contextBudget + toolReserve,
     );
   }
 

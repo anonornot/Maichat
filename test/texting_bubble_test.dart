@@ -1,10 +1,13 @@
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maichat/models/character.dart';
 import 'package:maichat/models/chat_interface.dart';
 import 'package:maichat/models/message.dart';
 import 'package:maichat/models/message_image.dart';
 import 'package:maichat/models/view_prefs.dart';
+import 'package:maichat/services/avatar_store.dart';
 import 'package:maichat/state/app_state.dart';
 import 'package:maichat/widgets/message_bubble.dart';
 import 'package:maichat/widgets/thinking_block.dart';
@@ -40,6 +43,60 @@ Finder get frames => find.descendant(
 );
 
 void main() {
+  testWidgets('wait for the caller, then deliver the example in four frames', (
+    tester,
+  ) async {
+    // Use a real bundled file as the gallery photo, without picking or writing
+    // files in the widget test’s fake-async zone.
+    final old = avatarDirectory;
+    avatarDirectory = Directory('android/app/src/main/res/mipmap-mdpi');
+    addTearDown(() => avatarDirectory = old);
+    final reply = texting(
+      'hey\r\n\r\nhow u doing\r\n{{image:wave}}\n \t\nim here, where r u?\n',
+    );
+    Future<void> show(int? n) => tester.pumpWidget(
+      host(
+        MessageBubble(
+          message: reply,
+          ui: const ChatInterface(),
+          textingVisibleLines: n,
+          inlineGallery: const {'wave': 'local:ic_launcher.png'},
+        ),
+      ),
+    );
+    final parts = [
+      find.text('hey'),
+      find.text('how u doing'),
+      find.byType(Image),
+      find.text('im here, where r u?'),
+    ];
+    for (var n = 0; n <= parts.length; n++) {
+      await show(n);
+      // No local timer may advance the prefix or dismiss the dots.
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.byIcon(Icons.circle), findsNWidgets(3));
+      expect(frames, findsNWidgets(n + 1));
+      for (var i = 0; i < parts.length; i++) {
+        expect(parts[i], i < n ? findsOneWidget : findsNothing);
+        if (i < n) {
+          expect(
+            find.descendant(of: frames.at(i), matching: parts[i]),
+            findsOneWidget,
+          );
+        }
+      }
+    }
+    await show(null);
+    expect(frames, findsNWidgets(4));
+    expect(find.byIcon(Icons.circle), findsNothing);
+    for (var i = 1; i < 4; i++) {
+      expect(
+        tester.getTopLeft(frames.at(i)).dy,
+        greaterThan(tester.getBottomLeft(frames.at(i - 1)).dy),
+      );
+    }
+  });
+
   testWidgets('zero hides even an unmarked streaming draft and its actions', (
     tester,
   ) async {
@@ -93,6 +150,75 @@ void main() {
     expect(longPressed, isFalse);
     expect(swipe, isNull);
   });
+
+  testWidgets(
+    'count and rendering use the whole transformed reply; edit uses the original',
+    (tester) async {
+      const original = '{{char}}\r\n{{user}} {{image:missing}}';
+      final reply = texting(original);
+      final character = Character(id: 'bot', name: 'Aster');
+      final persona = Character(id: 'user', name: 'Indigo');
+      String rewrite(String text, {required bool isUser}) {
+        expect(isUser, isFalse);
+        expect(text, 'Aster\r\nIndigo {{image:missing}}');
+        return text.replaceFirst(
+          RegExp(r'Aster\r\nIndigo'),
+          '  hello\r\n \t\r\nAster and Indigo\r\n  photo:',
+        );
+      }
+
+      final displayed = MessageBubble.displayedText(
+        reply,
+        character: character,
+        userPersona: persona,
+        displayTransform: rewrite,
+      );
+      expect(MessageBubble.textingLines(displayed), [
+        '  hello',
+        'Aster and Indigo',
+        '  photo: {{image:missing}}',
+      ]);
+      Future<void> show({int? n, TextEditingController? editor}) =>
+          tester.pumpWidget(
+            host(
+              MessageBubble(
+                message: reply,
+                character: character,
+                userPersona: persona,
+                ui: const ChatInterface(),
+                displayTransform: rewrite,
+                textingVisibleLines: n,
+                editing: editor != null,
+                editController: editor,
+              ),
+            ),
+          );
+      await show(n: 2);
+      expect(find.text('  hello'), findsOneWidget);
+      expect(find.text('Aster and Indigo'), findsOneWidget);
+      expect(find.text('Picture unavailable'), findsNothing);
+      await show();
+      final mixed = frames.last;
+      expect(frames, findsNWidgets(3));
+      expect(
+        find.descendant(of: mixed, matching: find.text('  photo: ')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: mixed, matching: find.text('Picture unavailable')),
+        findsOneWidget,
+      );
+      final editor = TextEditingController(text: reply.content);
+      addTearDown(editor.dispose);
+      await show(editor: editor);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        original,
+      );
+      expect(find.text('Picture unavailable'), findsNothing);
+      expect(find.byType(SelectableText), findsNothing);
+    },
+  );
 
   testWidgets('typing gets a skin frame even between two delivery steps', (
     tester,

@@ -51,6 +51,7 @@ class Character {
     List<String>? lorebookIds,
     this.theme = CharacterTheme.none,
     this.backgroundImage = '',
+    this.inlineImages = false,
     this.firstMes = '',
     List<String>? alternateGreetings,
     this.mesExample = '',
@@ -147,6 +148,9 @@ class Character {
   /// whatever its own style says. The chat screen is the one place that ranks
   /// it: the chat's own background first, then this, then the interface's.
   String backgroundImage;
+
+  /// Allow chat providers to see local album names and descriptions.
+  bool inlineImages;
 
   /// The opening line the character sends (SillyTavern `first_mes`, Agnai
   /// `greeting`).
@@ -383,6 +387,7 @@ class Character {
         lorebookIds: List<String>.from(lorebookIds),
         theme: theme,
         backgroundImage: backgroundImage,
+        inlineImages: inlineImages,
         firstMes: firstMes,
         alternateGreetings: List<String>.from(alternateGreetings),
         mesExample: mesExample,
@@ -413,6 +418,7 @@ class Character {
         if (titleShown) 'titleShown': true,
         'avatar': avatar,
         if (avatars.isNotEmpty) 'avatars': avatars,
+        if (inlineImages) 'inlineImages': true,
         'description': description,
         'personality': personality,
         'scenario': scenario,
@@ -448,6 +454,7 @@ class Character {
             (json['title'] as String? ?? '').trim().isNotEmpty,
         avatar: json['avatar'] as String? ?? '',
         avatars: _stringList(json['avatars']),
+        inlineImages: json['inlineImages'] == true,
         description: json['description'] as String? ?? '',
         personality: json['personality'] as String? ?? '',
         scenario: json['scenario'] as String? ?? '',

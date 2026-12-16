@@ -77,6 +77,27 @@ void main() {
       ((captured?['messages'] as List?) ?? const [])
           .cast<Map<String, dynamic>>();
 
+  for (final usePreset in [true, false]) {
+    test('inline gallery without tools, preset: $usePreset', () async {
+      final state = await boot();
+      if (!usePreset) await state.setDefaultPreset('');
+      final character = alice()..inlineImages = true;
+      await state.addCharacter(character);
+      state.startChatWithCharacter(character);
+      final image = (await state.addGalleryRefs([
+        (ref: 'local:private.png', title: 'Moonrise', tags: <String>[]),
+      ], characterId: character.id)).single;
+      image.description = 'Silver light';
+      await state.send('Moonrise');
+      final messages = wireMessages();
+      expect(messages.where((m) => m['role'] == 'system'), hasLength(1));
+      final system = messages.first['content'] as String;
+      expect(system, contains('Silver light'));
+      expect(system, contains('{{image:${image.id}}}'));
+      expect(jsonEncode(captured), isNot(contains('private.png')));
+    });
+  }
+
   test('the definition rides in the FIRST system message on the wire',
       () async {
     final state = await boot();

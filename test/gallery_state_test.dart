@@ -92,14 +92,16 @@ void main() {
       expect(state.galleryFor('sumire'), isEmpty);
     });
 
-    test('edited descriptions survive reload', () async {
+    test('album consent and edited descriptions survive reload', () async {
       final state = await app();
       final owner = Character(id: 'a', name: 'A');
-      await state.saveCharacter(owner);
+      expect(owner.inlineImages, isFalse);
+      await state.saveCharacter(owner..inlineImages = true);
       final image = (await state.addGalleryImages([_png], characterId: 'a')).single;
       expect(image.description, isEmpty);
       await state.saveGalleryImage(image.copyWith(description: 'At sea'));
       final reopened = await app();
+      expect(reopened.characterById('a')!.clone().inlineImages, isTrue);
       expect(reopened.gallery.single.description, 'At sea');
       expect(reopened.gallery.single.id, image.id);
       expect(const GalleryUpload(title: '', name: 'a.b.jpg').suggestedTitle, 'a.b');

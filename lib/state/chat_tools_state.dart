@@ -272,6 +272,7 @@ extension ChatToolsState on AppState {
                     'delete_tool',
                     'set_prompt_injection',
                   ].contains(d.name)) &&
+              (d.name != 'search_gallery' || inlineGalleryFor(c).isNotEmpty) &&
               (d.name != 'generate_image' || _imageGen.isReady),
         )
         .toList();
@@ -420,6 +421,8 @@ extension ChatToolsState on AppState {
     }
 
     switch (name) {
+      case 'search_gallery':
+        return searchGallery(inlineGalleryFor(c), args['query'] as String);
       case 'roll_dice':
         return rollChatDice(args['formula'] as String);
       case 'random_integer':

@@ -431,6 +431,20 @@ class _GalleryScreenState extends State<GalleryScreen> {
                   ),
                 ],
               ),
+            if (owner != null && !_selecting)
+              SliverToBoxAdapter(
+                child: SwitchListTile(
+                  title: const Text('Inline images'),
+                  subtitle: const Text(
+                    'Share local picture names and descriptions with the chat '
+                    'provider so it can suggest images. Pictures are not sent.',
+                  ),
+                  value: owner.inlineImages,
+                  onChanged: (value) => state.saveCharacter(
+                    owner.clone()..inlineImages = value,
+                  ),
+                ),
+              ),
             SliverToBoxAdapter(child: _searchAndControls(state, tags)),
             if (pool.isEmpty)
               SliverFillRemaining(

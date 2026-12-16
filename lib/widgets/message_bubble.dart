@@ -14,6 +14,7 @@ import '../state/app_state.dart';
 import '../models/character.dart';
 import '../models/chat_interface.dart';
 import '../models/message.dart';
+import '../services/avatar_store.dart';
 import '../services/jank_logger.dart';
 import 'avatar_image.dart';
 import 'character_avatar.dart';
@@ -38,6 +39,7 @@ class MessageBubble extends StatelessWidget {
   const MessageBubble({
     super.key,
     required this.message,
+    this.inlineGallery = const {},
     required this.ui,
     this.character,
     this.userPersona,
@@ -69,6 +71,22 @@ class MessageBubble extends StatelessWidget {
   }) : assert(textingVisibleLines == null || textingVisibleLines >= 0);
 
   final ChatMessage message;
+  final Map<String, String> inlineGallery;
+  static final _marker = RegExp(r'\{\{image:([^{}\r\n]+)\}\}');
+
+  Widget _galleryPicture(String id) {
+    const fallback = Text('Picture unavailable');
+    final file = avatarRefFile(inlineGallery[id] ?? '');
+    if (file == null) return fallback;
+    return Image.file(
+      file,
+      width: 300,
+      fit: BoxFit.contain,
+      cacheWidth: 900,
+      errorBuilder: (_, _, _) => fallback,
+    );
+  }
+
   final ChatInterface ui;
 
   /// Compact message-owned details, before the swipe selector.
@@ -307,6 +325,11 @@ class MessageBubble extends StatelessWidget {
     // holds more than one alternative.
     Widget content({Widget? leading}) {
       final displayed = textingVisibleLines == 0 ? '' : _displayContent;
+      final hasMarkers =
+          !texting &&
+          !_isEditing &&
+          message.role == 'assistant' &&
+          _marker.hasMatch(displayed);
       final text = _text(
         scheme,
         textColor,
@@ -320,11 +343,13 @@ class MessageBubble extends StatelessWidget {
                 onSwipeRegenerate == null),
         displayed: displayed,
         texting: texting,
+        hasMarkers: hasMarkers,
+        separatePictures: messenger,
         frame: bubble,
         alignment: crossAxis,
         leading: leading,
       );
-      final split = texting;
+      final split = texting || (messenger && hasMarkers);
       // Pictures sit above the words, the way every messaging app draws them —
       // and a picture sent with nothing typed is the whole message.
       final Widget body;
@@ -1170,6 +1195,8 @@ class MessageBubble extends StatelessWidget {
     required bool typing,
     required bool selectable,
     required bool texting,
+    required bool hasMarkers,
+    required bool separatePictures,
     required String displayed,
     required Widget Function(Widget, {bool continuation, bool typing}) frame,
     required CrossAxisAlignment alignment,
@@ -1212,7 +1239,7 @@ class MessageBubble extends StatelessWidget {
       selectable: selectable,
       leading: leading,
     );
-    if (!texting) return format(content, leading: leading);
+    if (!texting && !hasMarkers) return format(content, leading: leading);
 
     Widget stack(List<Widget> parts) => Column(
       mainAxisSize: MainAxisSize.min,
@@ -1226,7 +1253,10 @@ class MessageBubble extends StatelessWidget {
       final lines = textingLines(displayed);
       final visible = textingVisibleLines;
       for (final line in lines.take(visible ?? lines.length)) {
-        final body = format(line);
+        // Multiple markers (or prose around one) still arrive as ONE line.
+        final body = message.role == 'assistant' && _marker.hasMatch(line)
+            ? stack(_galleryParts(line, format, preserveWhitespace: true))
+            : format(line);
         frames.add(frame(body, continuation: frames.isNotEmpty));
       }
       if (visible != null) {
@@ -1238,8 +1268,46 @@ class MessageBubble extends StatelessWidget {
           ),
         );
       }
+    } else {
+      final parts = _galleryParts(content, format);
+      if (!separatePictures) return _beside(stack(parts), leading);
+      for (final part in parts) {
+        frames.add(frame(part, continuation: frames.isNotEmpty));
+      }
     }
     return _beside(stack(frames), leading);
+  }
+
+  List<Widget> _galleryParts(
+    String content,
+    Widget Function(String) format, {
+    bool preserveWhitespace = false,
+  }) {
+    final parts = <Widget>[];
+    var start = 0;
+    void paragraph(int end) {
+      final fragment = content.substring(start, end);
+      final trimmed = fragment.trim();
+      if (trimmed.isNotEmpty) {
+        parts.add(format(preserveWhitespace ? fragment : trimmed));
+      }
+    }
+
+    for (final marker in _marker.allMatches(content)) {
+      paragraph(marker.start);
+      parts.add(
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 360),
+            child: _galleryPicture(marker[1]!),
+          ),
+        ),
+      );
+      start = marker.end;
+    }
+    paragraph(content.length);
+    return parts;
   }
 
   Widget _beside(Widget body, Widget? leading) => leading == null

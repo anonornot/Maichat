@@ -534,7 +534,7 @@ String toolCategory(ChatToolDefinition tool) {
       'roll_dice' || 'random_integer' => 'Random',
       'read_trackers' || 'define_tracker' || 'update_tracker' => 'Trackers',
       'set_prompt_injection' => 'Prompt',
-      'generate_image' => 'Images',
+      'generate_image' || 'search_gallery' => 'Images',
       'list_tools' || 'save_tool' || 'delete_tool' => 'Library',
       _ => 'Built-in',
     };
