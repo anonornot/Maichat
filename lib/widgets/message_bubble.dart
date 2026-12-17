@@ -139,7 +139,7 @@ class MessageBubble extends StatelessWidget {
   final void Function(int)? onSwipe;
 
   /// Only supplied for a reply eligible for regeneration. Messenger swipes
-  /// request a fresh alternative when dragged right past the last saved one.
+  /// request a fresh alternative when dragged left past the last saved one.
   final VoidCallback? onSwipeRegenerate;
 
   /// Opens the avatar that was tapped, full size. Called with true for the user's
@@ -776,10 +776,10 @@ class MessageBubble extends StatelessWidget {
     final index = message.swipeIndex;
     return _SwipeGestureArea(
       overSelection: false,
-      onLeft: () {
+      onRight: () {
         if (index > 0) swipe?.call(index - 1);
       },
-      onRight: () {
+      onLeft: () {
         if (index + 1 < message.swipeCount) {
           swipe?.call(index + 1);
         } else {
