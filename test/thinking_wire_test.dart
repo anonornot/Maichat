@@ -75,6 +75,16 @@ void main() {
   tearDown(() => server.close(force: true));
 
   group('requesting thinking', () {
+    for (final level in reasoningLevels) {
+      test('provider sends explicit $level without preset thinking', () async {
+        await serve((r) => closeAfter(r, ['[DONE]']));
+        provider = Provider.fromJson(
+          provider.copyWith(reasoningEffort: level).toJson(),
+        );
+        await run();
+        expect(requests.single['reasoning_effort'], level);
+      });
+    }
     test('an OpenAI-compatible host is sent reasoning_effort only', () async {
       await serve((r) => closeAfter(r, ['[DONE]']));
       await run(
@@ -107,41 +117,55 @@ void main() {
       expect(requests.single.containsKey('reasoning'), isFalse);
     });
 
-    test('Anthropic gets an enabled thinking block with a floor of 1024',
-        () async {
-      await serve(
-        kind: ProviderKind.anthropic,
-        (r) => closeAfter(r, [jsonEncode({'type': 'message_stop'})]),
-      );
-      await run(
-        params: const GenParams(thinking: true, maxTokens: 300, temperature: 0.7),
-      );
-      final body = requests.single;
-      expect(body['thinking'], {'type': 'enabled', 'budget_tokens': 1024});
-      // max_tokens has to leave room for the answer on top of the budget…
-      expect(body['max_tokens'], 2048);
-      // …and sampling is fixed while thinking, so it is dropped rather than
-      // sent and refused.
-      expect(body.containsKey('temperature'), isFalse);
-    });
+    test(
+      'Anthropic gets an enabled thinking block with a floor of 1024',
+      () async {
+        await serve(
+          kind: ProviderKind.anthropic,
+          (r) => closeAfter(r, [
+            jsonEncode({'type': 'message_stop'}),
+          ]),
+        );
+        await run(
+          params: const GenParams(
+            thinking: true,
+            maxTokens: 300,
+            temperature: 0.7,
+          ),
+        );
+        final body = requests.single;
+        expect(body['thinking'], {'type': 'enabled', 'budget_tokens': 1024});
+        // max_tokens has to leave room for the answer on top of the budget…
+        expect(body['max_tokens'], 2048);
+        // …and sampling is fixed while thinking, so it is dropped rather than
+        // sent and refused.
+        expect(body.containsKey('temperature'), isFalse);
+      },
+    );
 
-    test('Anthropic keeps a response length that already clears the budget',
-        () async {
-      await serve(
-        kind: ProviderKind.anthropic,
-        (r) => closeAfter(r, [jsonEncode({'type': 'message_stop'})]),
-      );
-      await run(
-        params: const GenParams(
-          thinking: true,
-          maxTokens: 8000,
-          thinkingBudget: 2000,
-        ),
-      );
-      expect(requests.single['thinking'],
-          {'type': 'enabled', 'budget_tokens': 2000});
-      expect(requests.single['max_tokens'], 8000);
-    });
+    test(
+      'Anthropic keeps a response length that already clears the budget',
+      () async {
+        await serve(
+          kind: ProviderKind.anthropic,
+          (r) => closeAfter(r, [
+            jsonEncode({'type': 'message_stop'}),
+          ]),
+        );
+        await run(
+          params: const GenParams(
+            thinking: true,
+            maxTokens: 8000,
+            thinkingBudget: 2000,
+          ),
+        );
+        expect(requests.single['thinking'], {
+          'type': 'enabled',
+          'budget_tokens': 2000,
+        });
+        expect(requests.single['max_tokens'], 8000);
+      },
+    );
 
     test('Gemini gets a thinkingConfig asking for the thoughts back', () async {
       await serve(kind: ProviderKind.gemini, (r) => closeAfter(r, ['[DONE]']));
@@ -152,45 +176,63 @@ void main() {
       });
     });
 
-    test('Gemini omits the budget when none is set, rather than sending 0',
-        () async {
-      await serve(kind: ProviderKind.gemini, (r) => closeAfter(r, ['[DONE]']));
-      await run(params: const GenParams(thinking: true));
-      expect(requests.single['generationConfig']['thinkingConfig'],
-          {'includeThoughts': true});
-    });
+    test(
+      'Gemini omits the budget when none is set, rather than sending 0',
+      () async {
+        await serve(
+          kind: ProviderKind.gemini,
+          (r) => closeAfter(r, ['[DONE]']),
+        );
+        await run(params: const GenParams(thinking: true));
+        expect(requests.single['generationConfig']['thinkingConfig'], {
+          'includeThoughts': true,
+        });
+      },
+    );
   });
 
   group('reading thinking back', () {
-    test('reasoning_content on an OpenAI-compatible delta is not message text',
-        () async {
-      await serve((r) => closeAfter(r, [
+    test(
+      'reasoning_content on an OpenAI-compatible delta is not message text',
+      () async {
+        await serve(
+          (r) => closeAfter(r, [
             jsonEncode({
               'choices': [
-                {'delta': {'reasoning_content': 'weighing it up'}},
+                {
+                  'delta': {'reasoning_content': 'weighing it up'},
+                },
               ],
             }),
             jsonEncode({
               'choices': [
-                {'delta': {'content': 'Hello'}},
+                {
+                  'delta': {'content': 'Hello'},
+                },
               ],
             }),
             '[DONE]',
-          ]));
-      final reply = await run();
-      expect(reply.reasoning, 'weighing it up');
-      expect(reply.text, 'Hello');
-    });
+          ]),
+        );
+        final reply = await run();
+        expect(reply.reasoning, 'weighing it up');
+        expect(reply.text, 'Hello');
+      },
+    );
 
     test('OpenRouter names the same field reasoning', () async {
-      await serve((r) => closeAfter(r, [
-            jsonEncode({
-              'choices': [
-                {'delta': {'reasoning': 'hmm'}},
-              ],
-            }),
-            '[DONE]',
-          ]));
+      await serve(
+        (r) => closeAfter(r, [
+          jsonEncode({
+            'choices': [
+              {
+                'delta': {'reasoning': 'hmm'},
+              },
+            ],
+          }),
+          '[DONE]',
+        ]),
+      );
       expect((await run()).reasoning, 'hmm');
     });
 
@@ -239,43 +281,46 @@ void main() {
   });
 
   group('streaming switched off', () {
-    test('an OpenAI-compatible request says so and reads one JSON body',
-        () async {
-      await serve((request) async {
-        request.response.write(jsonEncode({
-          'choices': [
-            {
-              'message': {
-                'content': 'Whole reply',
-                'reasoning_content': 'quietly considered',
-              },
-            },
-          ],
-        }));
-        await request.response.close();
-      });
+    test(
+      'an OpenAI-compatible request says so and reads one JSON body',
+      () async {
+        await serve((request) async {
+          request.response.write(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'content': 'Whole reply',
+                    'reasoning_content': 'quietly considered',
+                  },
+                },
+              ],
+            }),
+          );
+          await request.response.close();
+        });
 
-      final reply = await run(params: const GenParams(stream: false));
-      expect(requests.single['stream'], isFalse);
-      // No SSE was asked for either — this is a plain request/response.
-      expect(accepts.single, isNot('text/event-stream'));
-      expect(reply.text, 'Whole reply');
-      expect(reply.reasoning, 'quietly considered');
-    });
+        final reply = await run(params: const GenParams(stream: false));
+        expect(requests.single['stream'], isFalse);
+        // No SSE was asked for either — this is a plain request/response.
+        expect(accepts.single, isNot('text/event-stream'));
+        expect(reply.text, 'Whole reply');
+        expect(reply.reasoning, 'quietly considered');
+      },
+    );
 
     test('Anthropic reads the content blocks, thinking included', () async {
-      await serve(
-        kind: ProviderKind.anthropic,
-        (request) async {
-          request.response.write(jsonEncode({
+      await serve(kind: ProviderKind.anthropic, (request) async {
+        request.response.write(
+          jsonEncode({
             'content': [
               {'type': 'thinking', 'thinking': 'first I check'},
               {'type': 'text', 'text': 'Then I answer.'},
             ],
-          }));
-          await request.response.close();
-        },
-      );
+          }),
+        );
+        await request.response.close();
+      });
 
       final reply = await run(params: const GenParams(stream: false));
       expect(requests.single['stream'], isFalse);
@@ -284,11 +329,11 @@ void main() {
     });
 
     test('Gemini switches method and drops the SSE transport', () async {
-      await serve(
-        kind: ProviderKind.gemini,
-        model: 'gemini-2.5-flash',
-        (request) async {
-          request.response.write(jsonEncode({
+      await serve(kind: ProviderKind.gemini, model: 'gemini-2.5-flash', (
+        request,
+      ) async {
+        request.response.write(
+          jsonEncode({
             'candidates': [
               {
                 'content': {
@@ -298,10 +343,10 @@ void main() {
                 },
               },
             ],
-          }));
-          await request.response.close();
-        },
-      );
+          }),
+        );
+        await request.response.close();
+      });
 
       final reply = await run(params: const GenParams(stream: false));
       expect(uris.single.path, endsWith(':generateContent'));
@@ -318,16 +363,23 @@ void main() {
     test('an HTTP failure is still reported when not streaming', () async {
       await serve((request) async {
         request.response.statusCode = 429;
-        request.response.write(jsonEncode({
-          'error': {'message': 'slow down'},
-        }));
+        request.response.write(
+          jsonEncode({
+            'error': {'message': 'slow down'},
+          }),
+        );
         await request.response.close();
       });
 
       await expectLater(
         run(params: const GenParams(stream: false)),
-        throwsA(isA<ChatApiException>()
-            .having((e) => e.message, 'message', contains('slow down'))),
+        throwsA(
+          isA<ChatApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('slow down'),
+          ),
+        ),
       );
     });
   });

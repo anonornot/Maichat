@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart' hide Provider;
 
 import '../../models/model_pricing.dart';
+import '../../models/provider.dart';
 import '../../state/app_state.dart';
 import '../presets/preset_pickers.dart';
 import 'provider_draft.dart';
@@ -31,16 +32,16 @@ class _ProviderAdvancedTabState extends State<ProviderAdvancedTab> {
   }
 
   Widget _label(String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
-        child: Text(
-          text,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: Theme.of(context).colorScheme.primary,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.8,
-              ),
-        ),
-      );
+    padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
+    child: Text(
+      text,
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.8,
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -52,6 +53,21 @@ class _ProviderAdvancedTabState extends State<ProviderAdvancedTab> {
         96 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
+        if (_draft.kind.wire == WireFormat.openaiChat)
+          DropdownButtonFormField<String>(
+            initialValue: _draft.reasoningEffort,
+            decoration: const InputDecoration(labelText: 'Reasoning effort'),
+            items: [
+              const DropdownMenuItem(
+                value: '',
+                child: Text('Use preset default'),
+              ),
+              for (final level in reasoningLevels)
+                DropdownMenuItem(value: level, child: Text(level)),
+            ],
+            onChanged: (value) =>
+                _edited(() => _draft.reasoningEffort = value ?? ''),
+          ),
         _label('MODEL PRICES'),
         _pricesHint(),
         for (var i = 0; i < _draft.prices.length; i++)
@@ -81,39 +97,40 @@ class _ProviderAdvancedTabState extends State<ProviderAdvancedTab> {
   }
 
   Widget _hint(String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-        child: Text(
-          text,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                height: 1.4,
-              ),
-        ),
-      );
+    padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+    child: Text(
+      text,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        height: 1.4,
+      ),
+    ),
+  );
 
   Widget _pricesHint() => _hint(
-        'Prices are per provider, because the same model costs different amounts '
-        'at different hosts. A model with no price here shows as “—” in Costs '
-        'rather than as free.',
-      );
+    'Prices are per provider, because the same model costs different amounts '
+    'at different hosts. A model with no price here shows as “—” in Costs '
+    'rather than as free.',
+  );
 
   Widget _fallbackHint() => _hint(
-        'If the chosen model fails, these are tried in order — but only while '
-        'nothing has arrived yet. Once a reply has started it is kept, and the '
-        'error is shown instead of restarting.',
-      );
+    'If the chosen model fails, these are tried in order — but only while '
+    'nothing has arrived yet. Once a reply has started it is kept, and the '
+    'error is shown instead of restarting.',
+  );
 
   void _addPrice() {
-    _edited(() => _draft.prices.add(
-          ModelPrice(model: _draft.model.text.trim()),
-        ));
+    _edited(
+      () => _draft.prices.add(ModelPrice(model: _draft.model.text.trim())),
+    );
   }
 
   Future<void> _pickPriceModel(int index) async {
     final chosen = await _pickAModel(_draft.prices[index].model);
     if (chosen == null) return;
-    _edited(() => _draft.prices[index] =
-        _draft.prices[index].copyWith(model: chosen));
+    _edited(
+      () => _draft.prices[index] = _draft.prices[index].copyWith(model: chosen),
+    );
   }
 
   /// The shared model picker, over whatever this provider has cached.
@@ -167,8 +184,20 @@ class _ProviderAdvancedTabState extends State<ProviderAdvancedTab> {
                   index: index,
                   child: const Icon(Icons.drag_handle),
                 ),
-                title: Text(model, maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text('Try ${index + 1}${index == 0 ? 'st' : index == 1 ? 'nd' : index == 2 ? 'rd' : 'th'}'),
+                title: Text(
+                  model,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  'Try ${index + 1}${index == 0
+                      ? 'st'
+                      : index == 1
+                      ? 'nd'
+                      : index == 2
+                      ? 'rd'
+                      : 'th'}',
+                ),
                 trailing: IconButton(
                   tooltip: 'Remove',
                   icon: const Icon(Icons.remove_circle_outline),
@@ -223,7 +252,11 @@ class _ProviderAdvancedTabState extends State<ProviderAdvancedTab> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.info_outline, size: 16, color: scheme.onSurfaceVariant),
+                  Icon(
+                    Icons.info_outline,
+                    size: 16,
+                    color: scheme.onSurfaceVariant,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -231,9 +264,9 @@ class _ProviderAdvancedTabState extends State<ProviderAdvancedTab> {
                       'of use, and it does not grant access you do not already '
                       'have. Your key still decides what you can call.',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                            height: 1.4,
-                          ),
+                        color: scheme.onSurfaceVariant,
+                        height: 1.4,
+                      ),
                     ),
                   ),
                 ],
@@ -289,9 +322,9 @@ class _ProviderAdvancedTabState extends State<ProviderAdvancedTab> {
     );
   }
 
-  static bool _looksSecret(String name) =>
-      RegExp(r'key|token|secret|auth|cookie|password')
-          .hasMatch(name.toLowerCase());
+  static bool _looksSecret(String name) => RegExp(
+    r'key|token|secret|auth|cookie|password',
+  ).hasMatch(name.toLowerCase());
 
   Future<void> _editHeader(String name, String value) async {
     final nameField = TextEditingController(text: name);
@@ -368,10 +401,12 @@ class _PriceCard extends StatefulWidget {
 }
 
 class _PriceCardState extends State<_PriceCard> {
-  late final TextEditingController _input =
-      TextEditingController(text: _text(widget.price.input));
-  late final TextEditingController _output =
-      TextEditingController(text: _text(widget.price.output));
+  late final TextEditingController _input = TextEditingController(
+    text: _text(widget.price.input),
+  );
+  late final TextEditingController _output = TextEditingController(
+    text: _text(widget.price.output),
+  );
 
   /// A zero price shows as an empty field, not "0.0" — the field being blank is
   /// how "I have not set this" reads.
@@ -392,10 +427,12 @@ class _PriceCardState extends State<_PriceCard> {
     super.dispose();
   }
 
-  void _push() => widget.onChanged(widget.price.copyWith(
-        input: double.tryParse(_input.text.trim()) ?? 0,
-        output: double.tryParse(_output.text.trim()) ?? 0,
-      ));
+  void _push() => widget.onChanged(
+    widget.price.copyWith(
+      input: double.tryParse(_input.text.trim()) ?? 0,
+      output: double.tryParse(_output.text.trim()) ?? 0,
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -454,7 +491,10 @@ class _PriceCardState extends State<_PriceCard> {
               showSelectedIcon: false,
               segments: [
                 for (final mode in PriceMode.values)
-                  ButtonSegment<PriceMode>(value: mode, label: Text(mode.label)),
+                  ButtonSegment<PriceMode>(
+                    value: mode,
+                    label: Text(mode.label),
+                  ),
               ],
               selected: <PriceMode>{price.mode},
               onSelectionChanged: (next) =>
@@ -497,8 +537,9 @@ class _PriceCardState extends State<_PriceCard> {
           Expanded(
             child: TextField(
               controller: _input,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: const InputDecoration(
                 labelText: 'Input / 1M',
                 prefixText: '\$ ',
@@ -511,8 +552,9 @@ class _PriceCardState extends State<_PriceCard> {
           Expanded(
             child: TextField(
               controller: _output,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: const InputDecoration(
                 labelText: 'Output / 1M',
                 prefixText: '\$ ',

@@ -375,7 +375,9 @@ class ChatClient {
       if (stop.isNotEmpty) 'stop': stop,
       // `reasoning_effort` is OpenAI's own parameter and is understood by most
       // OpenAI-compatible hosts (OpenRouter, DeepSeek, Groq, the local servers).
-      if (params.thinking && params.reasoningEffort.isNotEmpty)
+      if (provider.reasoningEffort.isNotEmpty)
+        'reasoning_effort': provider.reasoningEffort
+      else if (params.thinking && params.reasoningEffort.isNotEmpty)
         'reasoning_effort': params.reasoningEffort,
       // A token budget is not part of OpenAI's schema — OpenRouter's `reasoning`
       // object is the closest thing to a standard — so it is only sent when the
@@ -383,8 +385,11 @@ class ChatClient {
       if (params.thinking && params.thinkingBudget > 0)
         'reasoning': <String, dynamic>{
           'max_tokens': params.thinkingBudget,
-          if (params.reasoningEffort.isNotEmpty)
-            'effort': params.reasoningEffort,
+          if (provider.reasoningEffort.isNotEmpty ||
+              params.reasoningEffort.isNotEmpty)
+            'effort': provider.reasoningEffort.isNotEmpty
+                ? provider.reasoningEffort
+                : params.reasoningEffort,
         },
     };
   }

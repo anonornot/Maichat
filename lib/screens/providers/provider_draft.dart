@@ -13,20 +13,21 @@ import '../../models/provider.dart';
 /// into an immutable [Provider] on save.
 class ProviderDraft {
   ProviderDraft.from(Provider provider)
-      : id = provider.id,
-        name = TextEditingController(text: provider.name),
-        baseUrl = TextEditingController(text: provider.baseUrl),
-        model = TextEditingController(text: provider.model),
-        kind = provider.kind,
-        keyStrategy = provider.keyStrategy,
-        claudeCodeHeaders = provider.claudeCodeHeaders,
-        keys = [
-          for (final key in provider.apiKeys) TextEditingController(text: key),
-        ],
-        prices = List<ModelPrice>.of(provider.prices),
-        fallbackModels = List<String>.of(provider.fallbackModels),
-        customHeaders = Map<String, String>.of(provider.customHeaders),
-        budgets = List<Budget>.of(provider.budgets) {
+    : id = provider.id,
+      name = TextEditingController(text: provider.name),
+      baseUrl = TextEditingController(text: provider.baseUrl),
+      model = TextEditingController(text: provider.model),
+      kind = provider.kind,
+      keyStrategy = provider.keyStrategy,
+      reasoningEffort = provider.reasoningEffort,
+      claudeCodeHeaders = provider.claudeCodeHeaders,
+      keys = [
+        for (final key in provider.apiKeys) TextEditingController(text: key),
+      ],
+      prices = List<ModelPrice>.of(provider.prices),
+      fallbackModels = List<String>.of(provider.fallbackModels),
+      customHeaders = Map<String, String>.of(provider.customHeaders),
+      budgets = List<Budget>.of(provider.budgets) {
     // Always show at least one key row, even where a key is optional — an empty
     // field explains the concept better than no field does.
     if (keys.isEmpty) keys.add(TextEditingController());
@@ -40,6 +41,7 @@ class ProviderDraft {
 
   ProviderKind kind;
   KeyRotationStrategy keyStrategy;
+  String reasoningEffort;
   bool claudeCodeHeaders;
   List<ModelPrice> prices;
   List<String> fallbackModels;
@@ -56,24 +58,25 @@ class ProviderDraft {
   /// provider that cannot be reached — the field being blank almost always means
   /// "the usual one".
   Provider toProvider() => Provider(
-        id: id,
-        name: name.text.trim(),
-        kind: kind,
-        baseUrl: baseUrl.text.trim().isEmpty
-            ? kind.defaultBaseUrl
-            : baseUrl.text.trim(),
-        apiKeys: [
-          for (final key in keys)
-            if (key.text.trim().isNotEmpty) key.text.trim(),
-        ],
-        keyStrategy: keyStrategy,
-        model: model.text.trim(),
-        prices: prices,
-        fallbackModels: fallbackModels,
-        customHeaders: customHeaders,
-        claudeCodeHeaders: claudeCodeHeaders,
-        budgets: budgets,
-      );
+    id: id,
+    name: name.text.trim(),
+    kind: kind,
+    baseUrl: baseUrl.text.trim().isEmpty
+        ? kind.defaultBaseUrl
+        : baseUrl.text.trim(),
+    apiKeys: [
+      for (final key in keys)
+        if (key.text.trim().isNotEmpty) key.text.trim(),
+    ],
+    keyStrategy: keyStrategy,
+    model: model.text.trim(),
+    prices: prices,
+    fallbackModels: fallbackModels,
+    customHeaders: customHeaders,
+    reasoningEffort: reasoningEffort,
+    claudeCodeHeaders: claudeCodeHeaders,
+    budgets: budgets,
+  );
 
   /// Switches format, carrying the base URL across only when it was still a
   /// default. A URL the user typed is never clobbered — that rule predates the
@@ -81,7 +84,8 @@ class ProviderDraft {
   void changeKind(ProviderKind next) {
     if (next == kind) return;
     final current = baseUrl.text.trim();
-    final wasDefault = current.isEmpty ||
+    final wasDefault =
+        current.isEmpty ||
         ProviderKind.values.any((k) => k.defaultBaseUrl == current);
     kind = next;
     if (wasDefault) baseUrl.text = next.defaultBaseUrl;

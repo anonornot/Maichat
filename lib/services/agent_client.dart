@@ -226,6 +226,10 @@ class AgentClient {
     if (params.generation != null) {
       result.addAll(ChatClient.generationFields(provider, params.generation!));
     }
+    if (provider.wire == WireFormat.openaiChat &&
+        provider.reasoningEffort.isNotEmpty) {
+      result['reasoning_effort'] = provider.reasoningEffort;
+    }
     return result;
   }
 
