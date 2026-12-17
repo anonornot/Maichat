@@ -2043,6 +2043,34 @@ class _ChatScreenState extends State<ChatScreen> {
           return;
         }
         _runMessageAction(state, conversation, index, action);
+      case _SwipeList.open:
+        if (!mounted || state.streaming) return;
+        final selected = await showModalBottomSheet<int>(
+          context: context,
+          showDragHandle: true,
+          builder: (sheet) => SafeArea(
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: message.swipeCount,
+              itemBuilder: (_, i) => ListTile(
+                title: Text('Swipe ${i + 1}'),
+                subtitle: Text(
+                  message.swipes[i].content,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                selected: i == message.swipeIndex,
+                trailing: i == message.swipeIndex
+                    ? const Icon(Icons.check)
+                    : null,
+                onTap: () => Navigator.pop(sheet, i),
+              ),
+            ),
+          ),
+        );
+        if (selected != null && isCurrentTurn() && !state.streaming) {
+          await state.setSwipe(conversation.id, index, selected);
+        }
       case _VariantStep step:
         if (!state.streaming) {
           await state.setSwipe(
@@ -2075,6 +2103,13 @@ class _ChatScreenState extends State<ChatScreen> {
             primary: pref.inline || pref.action == MessageAction.edit,
             enabled: !streaming || !pref.action.blockedWhileStreaming,
           ),
+      if (message.hasSwipes)
+        MessengerMenuItem(
+          value: _SwipeList.open,
+          label: 'Swipe list',
+          icon: Icons.list,
+          enabled: !streaming,
+        ),
       if (message.hasSwipes)
         for (final step in _VariantStep.values)
           MessengerMenuItem(
@@ -3167,6 +3202,8 @@ class _ComposerController extends TextEditingController {
     );
   }
 }
+
+enum _SwipeList { open }
 
 enum _VariantStep {
   previous(-1),

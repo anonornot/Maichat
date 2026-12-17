@@ -363,79 +363,92 @@ void main() {
     expect(state.active.messages.single.swipeCount, 2);
   });
 
-  testWidgets('older variants step right/left without wrapping or retrying', (
-    tester,
-  ) async {
-    final client = _ReplyClient();
-    final state = await _openChat(tester, AppSkin.telegram, [
-      _incoming(
-        first,
-      ).addSwipe(const MessageVariant(content: next)).withSwipe(0),
-      _outgoing(userText),
-    ], client: client);
-    await _swipe(tester, first, 120);
-    expect(state.active.messages.first.swipeIndex, 0);
-    await _swipe(tester, first, -120);
-    expect(state.active.messages.first.swipeIndex, 1);
-    await _swipe(tester, next, -120);
-    expect(state.active.messages.map((m) => m.content), [next, userText]);
-    await _swipe(tester, next, 120);
-    expect(state.active.messages.map((m) => m.content), [first, userText]);
-    await _swipe(tester, userText, -120);
-    expect(state.active.messages.map((m) => m.content), [first, userText]);
-    expect(
-      client.calls,
-      0,
-      reason: 'retrying an older turn would drop its tail',
-    );
-    expect(_menu, findsNothing);
-  });
-
   testWidgets(
-    'only a left swipe off the last tail variant generates a reply',
+    'older variants wrap backward and the hold menu lists saved replies',
     (tester) async {
-      final client = _ReplyClient()..hold = Completer<void>();
-      final state = await _openChat(tester, AppSkin.whatsapp, [
+      final client = _ReplyClient();
+      final state = await _openChat(tester, AppSkin.telegram, [
+        _incoming(
+          first,
+        ).addSwipe(const MessageVariant(content: next)).withSwipe(0),
         _outgoing(userText),
-        _incoming(first),
       ], client: client);
-      ChatMessage tail() => state.active.messages.last;
       await _swipe(tester, first, 120);
-      expect(client.calls, 0);
-      await _swipe(tester, first, -120);
-      try {
-        expect(client.calls, 1);
-        expect(state.streaming, isTrue);
-        expect(tail().content, 'Fresh reply 1');
-        await _swipe(tester, 'Fresh reply 1', 120);
-        await _swipe(tester, 'Fresh reply 1', -120);
-        expect(tail().swipeIndex, 1);
-        expect(client.calls, 1, reason: 'a reply is still in flight');
-      } finally {
-        client.hold!.complete();
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
+      expect(state.active.messages.first.swipeIndex, 1);
+      expect(find.textContaining('2 / 2'), findsNothing);
+      await tester.longPressAt(_wordPoint(tester, next));
+      await _settle(tester);
+      if (find.text('Swipe list').evaluate().isEmpty) {
+        await tester.tap(find.text('More'));
+        await _settle(tester);
       }
-      expect(state.streaming, isFalse);
-      await _swipe(tester, 'Fresh reply 1', 120);
-      expect(tail().content, first);
+      await tester.ensureVisible(find.text('Swipe list'));
+      await tester.tap(find.text('Swipe list'));
+      await _settle(tester);
+      await tester.tap(find.text('Swipe 1'));
+      await _settle(tester);
+      expect(state.active.messages.first.swipeIndex, 0);
       await _swipe(tester, first, -120);
-      expect(tail().content, 'Fresh reply 1');
+      expect(state.active.messages.first.swipeIndex, 1);
+      await _swipe(tester, next, -120);
+      expect(state.active.messages.map((m) => m.content), [next, userText]);
+      await _swipe(tester, next, 120);
+      expect(state.active.messages.map((m) => m.content), [first, userText]);
+      await _swipe(tester, userText, -120);
+      expect(state.active.messages.map((m) => m.content), [first, userText]);
       expect(
         client.calls,
-        1,
-        reason: 'an existing alternative wins over a retry',
+        0,
+        reason: 'retrying an older turn would drop its tail',
       );
-      await _swipe(tester, 'Fresh reply 1', -120);
-      expect(client.calls, 2);
-      expect(state.active.messages, hasLength(2));
-      expect(tail().swipes.map((v) => v.content), [
-        first,
-        'Fresh reply 1',
-        'Fresh reply 2',
-      ]);
-      expect(tail().swipeIndex, 2);
       expect(_menu, findsNothing);
     },
   );
+
+  testWidgets('only a left swipe off the last tail variant generates a reply', (
+    tester,
+  ) async {
+    final client = _ReplyClient()..hold = Completer<void>();
+    final state = await _openChat(tester, AppSkin.whatsapp, [
+      _outgoing(userText),
+      _incoming(first),
+    ], client: client);
+    ChatMessage tail() => state.active.messages.last;
+    await _swipe(tester, first, 120);
+    expect(client.calls, 0);
+    await _swipe(tester, first, -120);
+    try {
+      expect(client.calls, 1);
+      expect(state.streaming, isTrue);
+      expect(tail().content, 'Fresh reply 1');
+      await _swipe(tester, 'Fresh reply 1', 120);
+      await _swipe(tester, 'Fresh reply 1', -120);
+      expect(tail().swipeIndex, 1);
+      expect(client.calls, 1, reason: 'a reply is still in flight');
+    } finally {
+      client.hold!.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(state.streaming, isFalse);
+    await _swipe(tester, 'Fresh reply 1', 120);
+    expect(tail().content, first);
+    await _swipe(tester, first, -120);
+    expect(tail().content, 'Fresh reply 1');
+    expect(
+      client.calls,
+      1,
+      reason: 'an existing alternative wins over a retry',
+    );
+    await _swipe(tester, 'Fresh reply 1', -120);
+    expect(client.calls, 2);
+    expect(state.active.messages, hasLength(2));
+    expect(tail().swipes.map((v) => v.content), [
+      first,
+      'Fresh reply 1',
+      'Fresh reply 2',
+    ]);
+    expect(tail().swipeIndex, 2);
+    expect(_menu, findsNothing);
+  });
 }

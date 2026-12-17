@@ -784,7 +784,8 @@ class MessageBubble extends StatelessWidget {
     return _SwipeGestureArea(
       overSelection: false,
       onRight: () {
-        if (index > 0) swipe?.call(index - 1);
+        final previous = _swipeStep(-1);
+        if (previous != null) swipe?.call(previous);
       },
       onLeft: () {
         if (index + 1 < message.swipeCount) {
