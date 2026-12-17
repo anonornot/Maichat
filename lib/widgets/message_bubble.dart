@@ -76,14 +76,21 @@ class MessageBubble extends StatelessWidget {
 
   Widget _galleryPicture(String id) {
     const fallback = Text('Picture unavailable');
-    final file = avatarRefFile(inlineGallery[id] ?? '');
+    final ref = inlineGallery[id] ?? '';
+    final file = avatarRefFile(ref);
     if (file == null) return fallback;
-    return Image.file(
-      file,
-      width: 300,
-      fit: BoxFit.contain,
-      cacheWidth: 900,
-      errorBuilder: (_, _, _) => fallback,
+    return Builder(
+      builder: (context) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => showPictureViewer(context, refs: [ref]),
+        child: Image.file(
+          file,
+          width: 300,
+          fit: BoxFit.contain,
+          cacheWidth: 900,
+          errorBuilder: (_, _, _) => fallback,
+        ),
+      ),
     );
   }
 

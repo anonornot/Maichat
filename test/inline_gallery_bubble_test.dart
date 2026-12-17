@@ -5,6 +5,7 @@ import 'package:maichat/models/chat_interface.dart';
 import 'package:maichat/models/message.dart';
 import 'package:maichat/services/avatar_store.dart';
 import 'package:maichat/widgets/message_bubble.dart';
+import 'package:maichat/widgets/picture_viewer.dart';
 
 import 'package:maichat/models/view_prefs.dart';
 import 'package:maichat/state/app_state.dart';
@@ -22,16 +23,18 @@ Widget turn(
   String content, {
   String role = 'assistant',
   TextEditingController? editor,
+  ValueChanged<Rect>? menu,
 }) => MaterialApp(
   home: Scaffold(
     body: MessageBubble(
       message: ChatMessage(role: role, content: content),
       ui: const ChatInterface(),
-      pending: editor == null && role == 'assistant',
+      onMessengerMenu: menu,
+      pending: menu == null && editor == null && role == 'assistant',
       editing: editor != null,
       editController: editor,
       inlineGallery: const {
-        'one': 'local:photo.png',
+        'one': 'local:ic_launcher.png',
         'remote': 'https://example.org/image',
         'path': 'local:../photo.png',
       },
@@ -42,10 +45,43 @@ Widget turn(
 void main() {
   setUp(() {
     final old = avatarDirectory;
-    avatarDirectory = Directory('pictures');
+    avatarDirectory = Directory('android/app/src/main/res/mipmap-mdpi');
     addTearDown(() => avatarDirectory = old);
   });
   for (final skin in AppSkin.values) {
+    testWidgets(
+      '$skin inline picture tap opens the viewer, not message actions',
+      (tester) async {
+        await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+        await tester.runAsync(
+          () => precacheImage(
+            ResizeImage(
+              FileImage(File('${avatarDirectory!.path}/ic_launcher.png')),
+              width: 900,
+            ),
+            tester.element(find.byType(ScaffoldMessenger)),
+          ),
+        );
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AppState>(
+            create: (_) => _SkinState(skin),
+            child: turn(
+              '{{image:one}}',
+              menu: (_) => fail('Opened message actions'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(Image));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<PictureViewerScreen>(find.byType(PictureViewerScreen))
+              .refs,
+          ['local:ic_launcher.png'],
+        );
+      },
+    );
     testWidgets(
       '$skin frames streamed inline pictures between formatted paragraphs',
       (tester) async {
