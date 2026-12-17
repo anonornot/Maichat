@@ -363,6 +363,18 @@ void main() {
     });
   });
 
+  test('agent requests inherit provider effort without a generation preset', () async {
+    await serve([{'type': 'response.completed', 'response': <String, dynamic>{}}]);
+    await AgentClient().stream(
+      provider: provider(ProviderKind.openaiResponses).copyWith(reasoningEffort: 'high'),
+      messages: [AgentMessage.user('hello')],
+      tools: const [],
+      params: const AgentParams(),
+    ).drain<void>();
+    expect(captured!['reasoning'], {'effort': 'high'});
+    expect(captured!.containsKey('reasoning_effort'), isFalse);
+  });
+
   group('OpenAI responses', () {
     test('sends function_call and function_call_output items', () async {
       await serve([

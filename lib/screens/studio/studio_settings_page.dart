@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart' hide Provider;
 
+import '../../models/provider.dart' show reasoningLevels;
 import '../../models/studio.dart';
 import '../../services/studio/studio_prompt.dart';
 import '../../state/app_state.dart';
@@ -158,6 +159,26 @@ class _StudioSettingsPageState extends State<StudioSettingsPage> {
             ),
           ),
           const SizedBox(height: 12),
+          if (using?.wire.supportsReasoningEffort == true) ...[
+            DropdownButtonFormField<String>(
+              initialValue: config.reasoningEffort,
+              decoration: const InputDecoration(
+                labelText: 'Reasoning effort',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                const DropdownMenuItem(
+                  value: '',
+                  child: Text('Inherit from provider'),
+                ),
+                for (final level in reasoningLevels)
+                  DropdownMenuItem(value: level, child: Text(level)),
+              ],
+              onChanged: (level) =>
+                  _update(config.copyWith(reasoningEffort: level)),
+            ),
+            const SizedBox(height: 12),
+          ],
           Row(
             children: [
               Expanded(

@@ -19,7 +19,10 @@ enum WireFormat {
   anthropic,
 
   /// `POST /models/<model>:streamGenerateContent?alt=sse`.
-  gemini,
+  gemini;
+
+  bool get supportsReasoningEffort =>
+      this == WireFormat.openaiChat || this == WireFormat.openaiResponses;
 }
 
 /// The wire format an endpoint speaks. Each kind carries the label shown in the

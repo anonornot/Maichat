@@ -225,10 +225,12 @@ class AgentClient {
     final result = _toolBody(provider, messages, tools, params);
     if (params.generation != null) {
       result.addAll(ChatClient.generationFields(provider, params.generation!));
-    }
-    if (provider.wire == WireFormat.openaiChat &&
-        provider.reasoningEffort.isNotEmpty) {
-      result['reasoning_effort'] = provider.reasoningEffort;
+    } else if (provider.reasoningEffort.isNotEmpty) {
+      if (provider.wire == WireFormat.openaiChat) {
+        result['reasoning_effort'] = provider.reasoningEffort;
+      } else if (provider.wire == WireFormat.openaiResponses) {
+        result['reasoning'] = {'effort': provider.reasoningEffort};
+      }
     }
     return result;
   }

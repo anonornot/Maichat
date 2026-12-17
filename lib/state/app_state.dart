@@ -6209,9 +6209,12 @@ class AppState extends ChangeNotifier {
     base ??= _resolveProvider(defaultPreset);
     if (base == null) return null;
     final model = _studioConfig.model.trim();
-    return model.isEmpty || model == base.model
-        ? base
-        : base.copyWith(model: model);
+    final effort = _studioConfig.reasoningEffort;
+    final supportsEffort = base.wire.supportsReasoningEffort;
+    return base.copyWith(
+      model: model.isEmpty ? null : model,
+      reasoningEffort: supportsEffort && effort.isNotEmpty ? effort : null,
+    );
   }
 
   /// One metered agent turn for the Studio over [client] (which the caller owns,

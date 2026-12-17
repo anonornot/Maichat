@@ -956,6 +956,46 @@ void main() {
       expect(bodies.single['model'], 'builder-model');
     });
 
+    for (final kind in [ProviderKind.openai, ProviderKind.openaiResponses]) {
+      test('Studio inherits and overrides provider effort on ${kind.name}', () async {
+        final state = await boot(['[DONE]']);
+        await state.updateProvider(state.activeProvider!.copyWith(
+          kind: kind,
+          apiKeys: ['first', 'second'],
+          reasoningEffort: 'high',
+        ));
+        Future<void> check(String effort, {String? helperModel}) async {
+          final messages = [AgentMessage.user('hi')];
+          final wire = state.studioWireRequest(
+            messages: messages, tools: const [], model: helperModel,
+          )!;
+          await state.streamAgentTurn(
+            client: AgentClient(), messages: messages, tools: const [],
+            model: helperModel,
+          ).drain<void>();
+          expect(bodies.last, wire.body);
+          expect(bodies.last['model'], helperModel ?? 'builder');
+          if (kind == ProviderKind.openaiResponses) {
+            expect(bodies.last['reasoning'], containsPair('effort', effort));
+          } else {
+            expect(bodies.last['reasoning_effort'], effort);
+          }
+        }
+
+        await state.updateStudioConfig(const StudioConfig(model: 'builder'));
+        await check('high');
+        await state.updateStudioConfig(state.studioConfig.copyWith(
+          providerId: () => 'p', reasoningEffort: 'none',
+        ));
+        await state.reloadFromStore();
+        expect(state.studioConfig.reasoningEffort, 'none');
+        await check('none', helperModel: 'helper');
+        expect(state.activeProvider!.reasoningEffort, 'high');
+        await state.updateStudioConfig(state.studioConfig.copyWith(reasoningEffort: ''));
+        await check('high', helperModel: 'helper');
+      });
+    }
+
     test('a playtest sends the draft and its lore through the real prompt',
         () async {
       final state = await boot([

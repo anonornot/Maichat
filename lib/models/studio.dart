@@ -19,6 +19,7 @@ import 'lorebook.dart';
 import 'message.dart';
 import 'message_image.dart';
 import 'preset.dart';
+import 'provider.dart' show reasoningLevels;
 import 'studio_agent_type.dart';
 import 'studio_revisions.dart';
 import 'usage.dart';
@@ -1232,6 +1233,7 @@ class StudioConfig {
   const StudioConfig({
     this.providerId,
     this.model = '',
+    this.reasoningEffort = '',
     this.temperature,
     this.maxTokens,
     this.stream = true,
@@ -1256,6 +1258,8 @@ class StudioConfig {
 
   /// A model to use instead of the provider's own, or empty for its own.
   final String model;
+  /// Empty inherits the provider's effort; `none` is an explicit level.
+  final String reasoningEffort;
   final double? temperature;
   final int? maxTokens;
   final bool stream;
@@ -1314,6 +1318,7 @@ class StudioConfig {
   StudioConfig copyWith({
     String? Function()? providerId,
     String? model,
+    String? reasoningEffort,
     double? Function()? temperature,
     int? Function()? maxTokens,
     bool? stream,
@@ -1334,6 +1339,7 @@ class StudioConfig {
       StudioConfig(
         providerId: providerId == null ? this.providerId : providerId(),
         model: model ?? this.model,
+        reasoningEffort: reasoningEffort ?? this.reasoningEffort,
         temperature: temperature == null ? this.temperature : temperature(),
         maxTokens: maxTokens == null ? this.maxTokens : maxTokens(),
         stream: stream ?? this.stream,
@@ -1355,6 +1361,7 @@ class StudioConfig {
   Map<String, dynamic> toJson() => {
         if (providerId != null) 'providerId': providerId,
         if (model.isNotEmpty) 'model': model,
+        if (reasoningEffort.isNotEmpty) 'reasoningEffort': reasoningEffort,
         if (temperature != null) 'temperature': temperature,
         if (maxTokens != null) 'maxTokens': maxTokens,
         if (!stream) 'stream': false,
@@ -1381,6 +1388,9 @@ class StudioConfig {
   factory StudioConfig.fromJson(Map<String, dynamic> json) => StudioConfig(
         providerId: json['providerId'] as String?,
         model: json['model'] as String? ?? '',
+        reasoningEffort: reasoningLevels.contains(json['reasoningEffort'])
+            ? json['reasoningEffort'] as String
+            : '',
         temperature: (json['temperature'] as num?)?.toDouble(),
         maxTokens: (json['maxTokens'] as num?)?.toInt(),
         stream: json['stream'] as bool? ?? true,

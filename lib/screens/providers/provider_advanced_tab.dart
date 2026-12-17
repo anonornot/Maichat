@@ -53,21 +53,6 @@ class _ProviderAdvancedTabState extends State<ProviderAdvancedTab> {
         96 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
-        if (_draft.kind.wire == WireFormat.openaiChat)
-          DropdownButtonFormField<String>(
-            initialValue: _draft.reasoningEffort,
-            decoration: const InputDecoration(labelText: 'Reasoning effort'),
-            items: [
-              const DropdownMenuItem(
-                value: '',
-                child: Text('Use preset default'),
-              ),
-              for (final level in reasoningLevels)
-                DropdownMenuItem(value: level, child: Text(level)),
-            ],
-            onChanged: (value) =>
-                _edited(() => _draft.reasoningEffort = value ?? ''),
-          ),
         _label('MODEL PRICES'),
         _pricesHint(),
         for (var i = 0; i < _draft.prices.length; i++)
@@ -89,6 +74,24 @@ class _ProviderAdvancedTabState extends State<ProviderAdvancedTab> {
         _label('FALLBACK CHAIN'),
         _fallbackHint(),
         _fallbackList(),
+        if (_draft.kind.wire.supportsReasoningEffort) ...[
+          _label('REASONING'),
+          _hint('Choose the default effort for requests to this provider. Supported levels depend on the model.'),
+          DropdownButtonFormField<String>(
+            initialValue: _draft.reasoningEffort,
+            decoration: const InputDecoration(labelText: 'Reasoning effort'),
+            items: [
+              const DropdownMenuItem(
+                value: '',
+                child: Text('Use preset default'),
+              ),
+              for (final level in reasoningLevels)
+                DropdownMenuItem(value: level, child: Text(level)),
+            ],
+            onChanged: (value) =>
+                _edited(() => _draft.reasoningEffort = value ?? ''),
+          ),
+        ],
         _label('HEADERS'),
         _claudeCodeSwitch(),
         _customHeaders(),

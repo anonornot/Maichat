@@ -313,6 +313,9 @@ class ChatClient {
         if (stop.isNotEmpty) 'stop_sequences': stop,
       };
     }
+    final effort = provider.reasoningEffort.isNotEmpty
+        ? provider.reasoningEffort
+        : (params.thinking ? params.reasoningEffort : '');
     if (provider.wire == WireFormat.openaiResponses) {
       // The Responses API renames nearly every field: the system prompt is
       // `instructions`, turns are `input` items whose content is a typed list,
@@ -350,8 +353,7 @@ class ChatClient {
         if (params.temperature != null) 'temperature': params.temperature,
         if ((params.maxTokens ?? 0) > 0) 'max_output_tokens': params.maxTokens,
         if (params.topP != null && params.topP != 1.0) 'top_p': params.topP,
-        if (params.thinking && params.reasoningEffort.isNotEmpty)
-          'reasoning': <String, dynamic>{'effort': params.reasoningEffort},
+        if (effort.isNotEmpty) 'reasoning': <String, dynamic>{'effort': effort},
       };
     }
     return {
@@ -375,21 +377,14 @@ class ChatClient {
       if (stop.isNotEmpty) 'stop': stop,
       // `reasoning_effort` is OpenAI's own parameter and is understood by most
       // OpenAI-compatible hosts (OpenRouter, DeepSeek, Groq, the local servers).
-      if (provider.reasoningEffort.isNotEmpty)
-        'reasoning_effort': provider.reasoningEffort
-      else if (params.thinking && params.reasoningEffort.isNotEmpty)
-        'reasoning_effort': params.reasoningEffort,
+      if (effort.isNotEmpty) 'reasoning_effort': effort,
       // A token budget is not part of OpenAI's schema — OpenRouter's `reasoning`
       // object is the closest thing to a standard — so it is only sent when the
       // user has actually set one, keeping a strict host untouched by default.
       if (params.thinking && params.thinkingBudget > 0)
         'reasoning': <String, dynamic>{
           'max_tokens': params.thinkingBudget,
-          if (provider.reasoningEffort.isNotEmpty ||
-              params.reasoningEffort.isNotEmpty)
-            'effort': provider.reasoningEffort.isNotEmpty
-                ? provider.reasoningEffort
-                : params.reasoningEffort,
+          if (effort.isNotEmpty) 'effort': effort,
         },
     };
   }
